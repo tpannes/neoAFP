@@ -8,7 +8,8 @@
  *   properties from its attributes (except rdf:, xml: and xmlns attributes) and its child
  *   elements: simple values (text or rdf:resource), arrays (rdf:Bag, rdf:Seq, rdf:Alt with the
  *   xml:lang of Alt items), and structures (rdf:parseType="Resource" or a nested
- *   rdf:Description), whose fields are named "parent/field".
+ *   rdf:Description), whose fields are named "parent/field"; structures in arrays (e.g.
+ *   xmpMM:History) are named "parent[n]/field".
  * - Metadata Object (MOCA Reference AFPC-0013-02, Table 4 "MO Syntax"): MOLength, HeaderLength,
  *   MOType, MOFormat, MOCompression (NONE, GZIP; EXI is not supported), MOName, MOData.
  */
@@ -154,18 +155,32 @@ const isRdf = (node, local) => node.ns === RDF && node.local === local;
 const attr = (el, ns, local) => el.attrs.find((a) => a.ns === ns && a.local === local)?.value;
 
 /**
+ * Names a property or a structure field. Fields keep the namespace and prefix of the top-level
+ * property and are named by their path with their own qualified name, e.g. "History[1]/stEvt:action"
+ * of the property xmpMM:History.
+ * @param {{ns: string|null, prefix: string|null, local: string}} node Resolved attribute or element.
+ * @param {string} path Path of the enclosing structure ("" at top level).
+ * @param {{namespace: string, prefix: string}|null} top The top-level property, inside a structure.
+ * @returns {{namespace: string, prefix: string, name: string}} Name.
+ */
+const nameOf = (node, path, top) => (top
+  ? { namespace: top.namespace, prefix: top.prefix, name: `${path}${node.prefix ? `${node.prefix}:` : ''}${node.local}` }
+  : { namespace: node.ns, prefix: node.prefix, name: node.local });
+
+/**
  * Reads the properties of an rdf:Description (or a structure) into a list.
  * @param {object} desc Resolved element.
  * @param {string} path Name prefix for structure fields ("" at top level).
  * @param {object[]} out Properties.
+ * @param {{namespace: string, prefix: string}|null} [top] The top-level property, inside a structure.
  * @returns {void}
  */
-function readDescription(desc, path, out) {
+function readDescription(desc, path, out, top = null) {
   for (const a of desc.attrs) {
     if (a.ns === RDF || a.ns === XML_NS || a.ns === null) continue;
-    out.push({ namespace: a.ns, prefix: a.prefix, name: path + a.local, value: a.value });
+    out.push({ ...nameOf(a, path, top), value: a.value });
   }
-  for (const prop of elements(desc)) readProperty(prop, path, out);
+  for (const prop of elements(desc)) readProperty(prop, path, out, top);
 }
 
 /**
@@ -173,23 +188,34 @@ function readDescription(desc, path, out) {
  * @param {object} prop Resolved property element.
  * @param {string} path Name prefix.
  * @param {object[]} out Properties.
+ * @param {{namespace: string, prefix: string}|null} [top] The top-level property, inside a structure.
  * @returns {void}
  */
-function readProperty(prop, path, out) {
-  const base = { namespace: prop.ns, prefix: prop.prefix, name: path + prop.local };
+function readProperty(prop, path, out, top = null) {
+  const base = nameOf(prop, path, top);
+  const owner = top ?? base;
   const resource = attr(prop, RDF, 'resource');
   if (resource !== undefined) { out.push({ ...base, value: resource }); return; }
-  if (attr(prop, RDF, 'parseType') === 'Resource') { readDescription(prop, `${base.name}/`, out); return; }
+  if (attr(prop, RDF, 'parseType') === 'Resource') { readDescription(prop, `${base.name}/`, out, owner); return; }
   const [first] = elements(prop);
   if (first && ['Bag', 'Seq', 'Alt'].some((k) => isRdf(first, k))) {
     const items = elements(first).filter((li) => isRdf(li, 'li'));
-    const entry = { ...base, arrayType: first.local, values: items.map((li) => attr(li, RDF, 'resource') ?? textOf(li)) };
-    const langs = items.map((li) => attr(li, XML_NS, 'lang') ?? null);
-    if (first.local === 'Alt' && langs.some((l) => l !== null)) entry.languages = langs;
-    out.push(entry);
+    // Items that are structures (rdf:parseType="Resource" or a nested rdf:Description) give their
+    // fields as "name[n]/field", like structure properties; the other items are the values.
+    const structOf = (li) => (attr(li, RDF, 'parseType') === 'Resource' ? li : elements(li).find((e) => isRdf(e, 'Description')) ?? null);
+    const simple = items.filter((li) => !structOf(li));
+    const fields = [];
+    items.forEach((li, i) => { const st = structOf(li); if (st) readDescription(st, `${base.name}[${i + 1}]/`, fields, owner); });
+    if (simple.length || !fields.length) {
+      const entry = { ...base, arrayType: first.local, values: simple.map((li) => attr(li, RDF, 'resource') ?? textOf(li)) };
+      const langs = simple.map((li) => attr(li, XML_NS, 'lang') ?? null);
+      if (first.local === 'Alt' && langs.some((l) => l !== null)) entry.languages = langs;
+      out.push(entry);
+    }
+    out.push(...fields);
     return;
   }
-  if (first && isRdf(first, 'Description')) { readDescription(first, `${base.name}/`, out); return; }
+  if (first && isRdf(first, 'Description')) { readDescription(first, `${base.name}/`, out, owner); return; }
   out.push({ ...base, value: textOf(prop) });
 }
 

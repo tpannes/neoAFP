@@ -20,31 +20,74 @@ import { parseXmp, readMetadataObject, decodeXmlBytes, inflate } from './xmp.js'
 import { parseIccProfile, embeddedProfile, jpegSegments, pngChunks, tiffTag } from './icc.js';
 import { parseCmr, PROCESSING_MODES, SCOPES } from './cmr.js';
 import { OID_CMR, OID_METADATA } from '../objcontainer/object-types.js';
-import { ownerOf, enclosingPage, beginName, inheritedCodePage, codePageOf, BRS, BDT, BMO } from './owner.js';
+import { enclosingPage, beginName, inheritedCodePage, codePageOf, BRS, BDT, BMO } from './owner.js';
 
 const BOC = 0xd3a892;
 const OCD = 0xd3ee92;
 const MDR = 0xd3abc3;
 const BOG = 0xd3a8c7;
+const BRG = 0xd3a8c6;
+
+/**
+ * What a Metadata Object belongs to, by the Begin field it directly follows or lies in (MO:DCA
+ * "Metadata Objects in AFP": print file, document, page group, page, overlay, form map, medium
+ * map and the data objects).
+ */
+const MO_OWNERS = new Map([
+  [0xd3a8a5, 'printFile'], [BRG, 'printFile'], [BDT, 'document'], [0xd3a8ad, 'pageGroup'], [0xd3a8af, 'page'],
+  [BMO, 'overlay'], [0xd3a8cd, 'formMap'], [0xd3a8cc, 'mediumMap'], [0xd3a8eb, 'barCode'],
+  [0xd3a8bb, 'graphics'], [0xd3a8fb, 'image'], [0xd3a89b, 'text'], [BOC, 'objectContainer'], [BRS, 'resource'],
+]);
+
+/**
+ * Names the owner of a Metadata Object. A Metadata Object in a Begin Resource directly in the
+ * print file's resource group belongs to the print file (MO:DCA: in AFP environments each object
+ * of that group is wrapped in BRS/ERS).
+ * @param {object} file File record.
+ * @param {number} row Row of the Metadata Object's Begin Object Container.
+ * @returns {Promise<{ownerType: string, ownerRef: number|null, ownerName: string|null, pageNumber: number|null}>}
+ *   Owner.
+ */
+async function metadataOwner(file, row) {
+  const { index } = file;
+  let parent = index.parent[row];
+  if (parent >= 0 && index.id[parent] === BRS && index.parent[parent] >= 0 && index.id[index.parent[parent]] === BRG) parent = index.parent[parent];
+  if (parent < 0) return { ownerType: 'file', ownerRef: null, ownerName: null, pageNumber: null };
+  return {
+    ownerType: MO_OWNERS.get(index.id[parent]) ?? 'object',
+    ownerRef: parent,
+    ownerName: (await beginName(file, parent)).trim() || null,
+    pageNumber: enclosingPage(file, row)?.pageNumber ?? null,
+  };
+}
 const IMAGE_FORMATS = new Set(['jpeg', 'png', 'tiff']);
 
 /**
- * Lists the object containers of a file with name, resource name, OID and data format.
+ * Describes one object container: name, resource name, OID and data format.
  * @param {object} file File record.
- * @returns {Promise<{row: number, name: string, resourceName: string, oid: string|null, format: string}[]>}
- *   Containers in file order (the format is recognized from the first data field).
+ * @param {number} row Row of its Begin Object Container.
+ * @returns {Promise<{row: number, name: string, resourceName: string, oid: string|null, format: string}>}
+ *   The container (the format is recognized from the first data field).
+ */
+async function containerAt(file, row) {
+  const { index } = file;
+  const begin = decodeBeginName(await fieldData(file, row), 8);
+  const parent = index.parent[row];
+  const resourceName = parent >= 0 && index.id[parent] === BRS ? await beginName(file, parent) : begin.name;
+  const first = childRows(index, row).find((r) => index.id[r] === OCD);
+  const head = first === undefined ? new Uint8Array(0) : await fieldData(file, first);
+  return { row, name: begin.name, resourceName, oid: begin.oid, format: containerFormat(head, begin.oid) };
+}
+
+/**
+ * Lists the object containers of a file.
+ * @param {object} file File record.
+ * @returns {Promise<object[]>} Containers in file order (see containerAt).
  */
 async function containers(file) {
-  const { index } = file;
   const out = [];
-  for (let row = 0; row < index.count; row++) {
-    if (index.id[row] !== BOC) continue;
-    const begin = decodeBeginName(await fieldData(file, row), 8);
-    const parent = index.parent[row];
-    const resourceName = parent >= 0 && index.id[parent] === BRS ? await beginName(file, parent) : begin.name;
-    const first = childRows(index, row).find((r) => index.id[r] === OCD);
-    const head = first === undefined ? new Uint8Array(0) : await fieldData(file, first);
-    out.push({ row, name: begin.name, resourceName, oid: begin.oid, format: containerFormat(head, begin.oid) });
+  for (let row = 0; row < file.index.count; row++) {
+    if (file.index.id[row] === BOC) out.push(await containerAt(file, row));
   }
   return out;
 }
@@ -104,6 +147,39 @@ async function embeddedXmp(d, format) {
 }
 
 /**
+ * Reads the XMP packet of one object container: a Metadata Object, or XMP embedded in a JPEG,
+ * PNG, TIFF or PDF object.
+ * @param {object} file File record.
+ * @param {object} c Container (containerAt).
+ * @param {(d: object) => void} report Records a diagnostic.
+ * @returns {Promise<object|null>} Data-model XmpPacket, or null when the container has none.
+ */
+async function containerXmp(file, c, report) {
+  const fail = (reason) => report({ severity: 'warning', code: 'decodeFailed', fileId: file.id, offset: file.index.offset[c.row], params: { file: file.path, reason } });
+  let entry = null;
+  if (c.oid === OID_METADATA) {
+    const owner = await metadataOwner(file, c.row);
+    try {
+      const mo = await readMetadataObject((await readContainer(file, c.row)).bytes);
+      const parsed = mo.format === 'XMP' ? parseXmp(mo.rawText, (d) => fail(d.params.reason)) : { rawText: mo.rawText, properties: [] };
+      entry = { ...owner, name: mo.name, source: 'metadataObject', format: mo.format, compression: mo.compression, ...parsed };
+    } catch (e) {
+      fail(`metadata object: ${e.message}`);
+      entry = { ...owner, name: c.name, source: 'metadataObject', format: null, compression: null, rawText: '', properties: [] };
+    }
+  } else if (IMAGE_FORMATS.has(c.format) || c.format === 'pdf') {
+    const text = await embeddedXmp((await readContainer(file, c.row)).bytes, c.format);
+    if (text !== null) {
+      entry = {
+        ownerType: 'object', ownerRef: c.row, ownerName: c.resourceName, pageNumber: enclosingPage(file, c.row)?.pageNumber ?? null,
+        name: c.resourceName, source: c.format, format: 'XMP', compression: 'NONE', ...parseXmp(text, (d) => fail(d.params.reason)),
+      };
+    }
+  }
+  return entry ? { index: c.row, ...entry } : null;
+}
+
+/**
  * Reads all XMP packets of a file.
  * @param {object} file File record.
  * @param {(d: object) => void} report Records a diagnostic.
@@ -113,28 +189,51 @@ async function embeddedXmp(d, format) {
 export async function readXmpPackets(file, report) {
   const out = [];
   for (const c of await containers(file)) {
-    const fail = (reason) => report({ severity: 'warning', code: 'decodeFailed', fileId: file.id, offset: file.index.offset[c.row], params: { file: file.path, reason } });
-    let entry = null;
-    if (c.oid === OID_METADATA) {
-      const owner = await ownerOf(file, c.row);
-      try {
-        const mo = await readMetadataObject((await readContainer(file, c.row)).bytes);
-        const parsed = mo.format === 'XMP' ? parseXmp(mo.rawText, (d) => fail(d.params.reason)) : { rawText: mo.rawText, properties: [] };
-        entry = { ...owner, name: mo.name, source: 'metadataObject', format: mo.format, compression: mo.compression, ...parsed };
-      } catch (e) {
-        fail(`metadata object: ${e.message}`);
-        entry = { ...owner, name: c.name, source: 'metadataObject', format: null, compression: null, rawText: '', properties: [] };
-      }
-    } else if (IMAGE_FORMATS.has(c.format) || c.format === 'pdf') {
-      const text = await embeddedXmp((await readContainer(file, c.row)).bytes, c.format);
-      if (text !== null) {
-        entry = {
-          ownerType: 'object', ownerRef: c.row, ownerName: c.resourceName, pageNumber: enclosingPage(file, c.row)?.pageNumber ?? null,
-          name: c.resourceName, source: c.format, format: 'XMP', compression: 'NONE', ...parseXmp(text, (d) => fail(d.params.reason)),
-        };
-      }
+    const packet = await containerXmp(file, c, report);
+    if (packet) out.push(packet);
+  }
+  return out;
+}
+
+/**
+ * Reads the XMP packets that belong to a structured field:
+ * - the field is an object container's Begin field or lies in it (a Metadata Object, or XMP
+ *   embedded in a JPEG, PNG, TIFF or PDF object);
+ * - the Metadata Objects of the object the field begins (MO:DCA: they directly follow its Begin
+ *   field, Active Environment Group, Object Environment Group or TLEs), also those wrapped in
+ *   Begin Resource in a resource group;
+ * - for a Begin Resource, those of the object container it wraps.
+ * @param {object} file File record.
+ * @param {number} row Row of the field.
+ * @param {(d: object) => void} report Records a diagnostic.
+ * @returns {Promise<object[]>} Data-model XmpPacket objects, in file order.
+ */
+export async function readFieldXmp(file, row, report) {
+  const { index } = file;
+  if (row < 0 || row >= index.count) return [];
+  const isMo = async (r) => index.id[r] === BOC && decodeBeginName(await fieldData(file, r), 8).oid === OID_METADATA;
+  const rows = new Set();
+  const addMos = async (owner) => {
+    for (const r of childRows(index, owner)) {
+      if (await isMo(r)) rows.add(r);
+      // Print file level: Metadata Objects wrapped in Begin Resource in the resource group.
+      else if (index.id[owner] === BRG && index.id[r] === BRS) for (const inner of childRows(index, r)) if (await isMo(inner)) rows.add(inner);
     }
-    if (entry) out.push({ index: c.row, ...entry });
+  };
+  if (index.id[row] === BOC) rows.add(row);
+  else if (index.parent[row] >= 0 && index.id[index.parent[row]] === BOC) rows.add(index.parent[row]);
+  await addMos(row);
+  if (index.id[row] === BRS) {
+    for (const r of childRows(index, row)) {
+      if (index.id[r] !== BOC) continue;
+      rows.add(r);
+      await addMos(r);
+    }
+  }
+  const out = [];
+  for (const r of [...rows].sort((x, y) => x - y)) {
+    const packet = await containerXmp(file, await containerAt(file, r), report);
+    if (packet) out.push(packet);
   }
   return out;
 }

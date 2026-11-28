@@ -9,7 +9,9 @@
  *   resources used (fonts, overlays, page segments, objects: inline, external, missing) and the
  *   code pages and double-byte fonts of the text — these come from getFileStatistics, which
  *   reads the whole file and arrives later ("being determined" until then); missing resources
- *   with "Add files"; the number of messages with a link to the Log Viewer.
+ *   with "Add files"; the XMP metadata of the file (FR-038: every packet with what it belongs to,
+ *   at most 20; read after the statistics, shown only when there is any); the number of messages
+ *   with a link to the Log Viewer.
  * - Page: number and name, page group, size and resolution, sheet and side, the position on the
  *   sheet when several pages share a side (N-up), a warning when content reaches beyond the
  *   page (or the placed page beyond the paper), print information (duplex, paper tray, output
@@ -26,6 +28,7 @@ import { enableTabKeys, markSelectedTab } from './tablist.js';
 import { fileSizeText } from '../render/resource-thumbs.js';
 import { pickFiles } from '../file-open.js';
 import { iconButton } from '../icons.js';
+import { xmpBlock } from './xmp-view.js';
 
 /** Delay before the page tab follows the current page while scrolling (ms). */
 const FOLLOW_DELAY = 150;
@@ -177,6 +180,7 @@ export class DetailsPanel extends HTMLElement {
     this.documentId = documentId;
     this.file = null;
     this.stats = null;
+    this.xmp = null;
     this.messages = [];
     this.pageInfo = null;
     this.page = null;
@@ -204,6 +208,12 @@ export class DetailsPanel extends HTMLElement {
       if (id !== this.documentId) return;
       this.stats = stats;
       this.#renderFile();
+      // XMP reads every object container: after the statistics, also at low priority.
+      return this.client.request({ method: 'getXmpSummary', args: [id], priority: 'low' }).then((xmp) => {
+        if (id !== this.documentId) return;
+        this.xmp = xmp;
+        this.#renderFile();
+      });
     }).catch(() => {});
   }
 
@@ -259,11 +269,25 @@ export class DetailsPanel extends HTMLElement {
       missing.append(add);
     }
     parts.push(missing);
+    if (this.xmp?.count) parts.push(this.#xmpSection());
     const log = el('button', t('details.messages', { count: this.messageCount ?? 0 }), 'link-button');
     log.type = 'button';
     log.addEventListener('click', () => this.dispatchEvent(new CustomEvent('openlog')));
     parts.push(section('details.section.log', [['details.log', log]]));
     pane.replaceChildren(...parts);
+  }
+
+  /**
+   * Builds the XMP section of the file tab: every packet (at most 20) with what it belongs to.
+   * @returns {HTMLElement} Section.
+   */
+  #xmpSection() {
+    const { count, packets } = this.xmp;
+    const box = el('section', undefined, 'detail-card');
+    box.append(el('h3', `${t('xmp.title')} (${count})`));
+    for (const packet of packets) box.append(xmpBlock(packet, { owner: true }));
+    if (count > packets.length) box.append(el('p', t('xmp.more', { count: count - packets.length }), 'detail-note'));
+    return box;
   }
 
   /**

@@ -45,7 +45,7 @@ import { collectTles, decodeTles, loadTleCodePages, tlesOfPage } from './meta/tl
 import { TleTable, pagesWithin } from './meta/tle-table.js';
 import { pageTextLines } from './export/page-text.js';
 import { readNops, countNops } from './meta/nop.js';
-import { readXmpPackets, readColorManagement } from './meta/metadata.js';
+import { readXmpPackets, readFieldXmp, readColorManagement } from './meta/metadata.js';
 import { loadCodePage, decode as decodeBytes } from './codepages/index.js';
 import { describeResource, linkDuplicates, linkFontTypes, groupIdentical, publicRecord } from './resources/catalog.js';
 import { filterResources, sortResources, filterOptions } from './resources/filter.js';
@@ -1204,7 +1204,7 @@ export class Workspace {
   }
 
   /**
-   * Lists the XMP metadata of a file (FR-038).
+   * Lists the XMP metadata of a file (FR-038: the Details panel's File tab).
    * @param {string} fileId File id.
    * @returns {Promise<object[]>} Data-model XmpPacket objects.
    */
@@ -1212,6 +1212,30 @@ export class Workspace {
     const file = this.getFileRecord(fileId);
     file.xmp ??= readXmpPackets(file, (d) => this.diagnostics.add(d));
     return file.xmp;
+  }
+
+  /**
+   * The first XMP packets of a file and their number, for the Details panel's File tab (FR-038).
+   * @param {string} fileId File id.
+   * @param {number} [limit] Most packets returned.
+   * @returns {Promise<{count: number, packets: object[]}>} Number of packets and the first ones.
+   */
+  async getXmpSummary(fileId, limit = 20) {
+    const packets = await this.getXmp(fileId);
+    return { count: packets.length, packets: packets.slice(0, limit) };
+  }
+
+  /**
+   * Reads the XMP packets of a structured field (FR-038: the structure view's Details): of the
+   * object container it begins, lies in or is wrapped in (Begin Resource), and the Metadata
+   * Objects of the object it begins (see meta/metadata.js readFieldXmp).
+   * @param {string} fileId File id.
+   * @param {number} row Field index.
+   * @returns {Promise<object[]>} Data-model XmpPacket objects (empty when the field has none).
+   */
+  async getFieldXmp(fileId, row) {
+    // Problems are reported once, by getXmp (the File tab reads every packet).
+    return readFieldXmp(this.getFileRecord(fileId), row, () => {});
   }
 
   /**

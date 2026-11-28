@@ -47,7 +47,7 @@ test('attributes, simple values, arrays, CDATA, entities, nested structures and 
     { namespace: XMP, prefix: 'xmp', name: 'CreateDate', value: '2026-11-07T10:00:00Z' },
     { namespace: DC, prefix: 'dc', name: 'source', value: 'a <raw> value' },
     { namespace: 'http://ns.adobe.com/pdf/1.3/', prefix: 'pdf', name: 'Producer', value: 'neoAFP ☺' },
-    { namespace: 'http://ns.adobe.com/pdf/1.3/', prefix: 'pdf', name: 'Info/Version', value: '1.7' },
+    { namespace: 'http://ns.adobe.com/pdf/1.3/', prefix: 'pdf', name: 'Info/pdf:Version', value: '1.7' },
     { namespace: XMP, prefix: 'xmp', name: 'Rating', value: 'urn:five' },
   ]);
 });
@@ -68,4 +68,19 @@ test('Metadata Object header: name, type, format, compression and data (also GZI
   assert.deepEqual(plain, { name: 'Info', type: 'DES', format: 'XMP', compression: 'NONE', rawText: xml });
   const zipped = await readMetadataObject(metadataObject(null, { compression: 'GZIP', data: new Uint8Array(gzipSync(Buffer.from(xml))) }));
   assert.deepEqual(zipped, { name: '', type: 'DES', format: 'XMP', compression: 'GZIP', rawText: xml });
+});
+
+test('structures in arrays give their fields as "name[n]/field"', () => {
+  const xml = `<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:xmpMM="http://ns.adobe.com/xap/1.0/mm/" xmlns:stEvt="http://ns.adobe.com/xap/1.0/sType/ResourceEvent#">
+ <xmpMM:History><rdf:Seq>
+  <rdf:li rdf:parseType="Resource"><stEvt:action>created</stEvt:action><stEvt:when>2026-11-01</stEvt:when></rdf:li>
+  <rdf:li><rdf:Description stEvt:action="saved" stEvt:when="2026-11-02"/></rdf:li>
+ </rdf:Seq></xmpMM:History>
+</rdf:Description></rdf:RDF></x:xmpmeta>`;
+  const names = parseXmp(xml).properties.map((p) => `${p.prefix}:${p.name}=${p.value}`);
+  assert.deepEqual(names, [
+    'xmpMM:History[1]/stEvt:action=created', 'xmpMM:History[1]/stEvt:when=2026-11-01',
+    'xmpMM:History[2]/stEvt:action=saved', 'xmpMM:History[2]/stEvt:when=2026-11-02',
+  ]);
 });

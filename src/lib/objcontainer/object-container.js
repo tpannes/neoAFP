@@ -15,7 +15,7 @@ import { decodeIOB, decodeBeginName } from '../modca/structures.js';
 import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor } from '../render/page-renderer.js';
 import { placeInArea } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
-import { isFontOid } from './object-types.js';
+import { isFontOid, OID_METADATA } from './object-types.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
 
@@ -52,7 +52,10 @@ export function containerFormat(d, oid = null) {
  */
 export async function readContainer(file, row) {
   const begin = decodeBeginName(await fieldData(file, row), 8);
-  const bytes = concat((await collectFields(file, row, new Set([OCD]))).map((f) => f.data));
+  // Only the container's own data: Metadata Objects inside it (MO:DCA Figures 54 and 55) are
+  // object containers of their own, with their own OCD fields.
+  const own = (await collectFields(file, row, new Set([OCD]))).filter((f) => file.index.parent[f.row] === row);
+  const bytes = concat(own.map((f) => f.data));
   return { format: containerFormat(bytes, begin.oid), oid: begin.oid, bytes };
 }
 
@@ -139,6 +142,8 @@ export function pdfPageSize(d) {
  */
 async function renderContainerContent(r, file, row, area, source, pdfPage = 1) {
   const c = await readContainer(file, row);
+  // Metadata Objects are not presentation objects (MO:DCA "Metadata Objects in AFP").
+  if (c.oid === OID_METADATA) return [];
   const base = { sourceField: source.row, fileId: source.file.id, objectRef: `${file.id}:${row}` };
   const unsupported = (reason) => {
     r.report({ severity: 'warning', code: 'unsupportedObject', fileId: source.file.id, offset: source.file.index.offset[source.row], params: { file: source.file.path, reason } });

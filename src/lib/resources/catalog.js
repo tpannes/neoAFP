@@ -42,7 +42,7 @@ import { parseCmr } from '../meta/cmr.js';
 import { sizeClass } from './size-class.js';
 import { iocaColorModel, imageColorModel, iccColorModel } from './color-model.js';
 import { sourceText, FONT_TYPES_ORDER } from './filter.js';
-import { OID_CMR } from '../objcontainer/object-types.js';
+import { OID_CMR, OID_METADATA } from '../objcontainer/object-types.js';
 import { lookupField } from '../modca/registry/index.js';
 import { readCodedFont } from '../foca/coded-font.js';
 
@@ -318,6 +318,12 @@ async function describeContent(r, file, row) {
       r.encoding = c ? `CMR ${c.cmrType}` : 'CMR';
       r.colorProfile = c?.iccProfile?.description ?? null;
       r.colorModels = models(iccColorModel(c?.iccProfile?.colorSpace));
+      return;
+    }
+    if (info.oid === OID_METADATA) {
+      // Metadata Object (MOCA), e.g. the print file's metadata: no preview, its XMP is shown in
+      // the Details panels (FR-038).
+      r.encoding = 'Metadata Object (MOCA)';
       return;
     }
     const format = containerFormat(info.head, info.oid);

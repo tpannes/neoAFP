@@ -267,13 +267,14 @@ export class StructureView extends HTMLElement {
     if (node.pageNumber) this.dispatchEvent(new CustomEvent('pageselect', { detail: { page: node.pageNumber } }));
     const token = (this.selectToken = (this.selectToken ?? 0) + 1);
     this.copyButton.disabled = true;
-    const [field, location, path] = await Promise.all([
+    const [field, location, path, xmp] = await Promise.all([
       this.client.call('getField', this.fileId, node.row),
       this.client.call('locate', this.fileId, node.row),
       this.#pathNames(node),
+      node.type === 'field' ? this.client.call('getFieldXmp', this.fileId, node.row).catch(() => []) : [],
     ]);
     if (token !== this.selectToken) return;
-    this.detail.show(node, field, location, path);
+    this.detail.show(node, field, location, path, xmp);
     await this.hex.show(this.client, this.fileId, node.offset, node.length);
     if (token === this.selectToken) this.copyButton.disabled = false;
   }

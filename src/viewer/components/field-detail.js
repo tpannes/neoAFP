@@ -6,7 +6,8 @@
  * - facts: identifier, offset, length (and data length), page, where it lies in the file (the
  *   names of the enclosing Begin fields) and the specification reference;
  * - "Show on page" for fields on a page (FR-034);
- * - the decoded parameters as a table and the triplets with their decoded values.
+ * - the decoded parameters as a table and the triplets with their decoded values;
+ * - the XMP metadata of a Metadata Object or of an image or PDF object carrying XMP (FR-038).
  * For a triplet: its identifier and name, the field it belongs to, offset, length and decoded
  * values. The raw bytes of either are in the hex view below (structure-view.js).
  * Event: `showonpage` (detail: { fieldIndex }).
@@ -14,6 +15,7 @@
 
 import { t, onLanguageChange } from '../i18n/i18n.js';
 import { kindIcon } from '../icons.js';
+import { xmpBlock } from './xmp-view.js';
 
 /**
  * Writes bytes as spaced hex pairs.
@@ -87,10 +89,11 @@ export class FieldDetail extends HTMLElement {
    * @param {object|null} field The node's field (getField), or null.
    * @param {{pageNumber: number|null}|null} location The field's page (locate).
    * @param {string[]} path Names of the enclosing items, outermost first.
+   * @param {object[]} [xmp] The field's XMP packets (getFieldXmp).
    * @returns {void}
    */
-  show(node, field, location, path = []) {
-    Object.assign(this, { node, field, location, path });
+  show(node, field, location, path = [], xmp = []) {
+    Object.assign(this, { node, field, location, path, xmp });
     this.#render();
   }
 
@@ -144,6 +147,10 @@ export class FieldDetail extends HTMLElement {
         list.append(li);
       }
       parts.push(list);
+    }
+    if (this.xmp?.length) {
+      parts.push(el('h4', this.xmp.length > 1 ? `${t('xmp.title')} (${this.xmp.length})` : t('xmp.title')));
+      for (const packet of this.xmp) parts.push(xmpBlock(packet, { owner: this.xmp.length > 1 || packet.ownerRef !== this.field.index }));
     }
     this.replaceChildren(...parts);
   }
