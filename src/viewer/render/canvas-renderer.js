@@ -193,6 +193,7 @@ export class CanvasRenderer {
         raster.get(item.font.ref).push(...item.ids);
       } else if (item.font.kind === 'truetype') {
         truetype.add(item.font.ref);
+        for (const ref of item.font.linked ?? []) truetype.add(ref);
       }
     }
     await Promise.all([
@@ -226,7 +227,7 @@ export class CanvasRenderer {
         if (!o) return;
         const k = font.size / o.unitsPerEm;
         ctx.save();
-        ctx.translate(run.dx[i], 0);
+        ctx.translate(run.dx[i], run.dy?.[i] ?? 0); // dy: baseline offsets of glyph runs (PTOCA GOR)
         ctx.scale(k * (font.stretch ?? 1), -k); // stretch: anamorphic outline font (MCF X'5D')
         ctx.fill(o.path);
         ctx.restore();
@@ -234,16 +235,50 @@ export class CanvasRenderer {
     } else {
       let family = SUBSTITUTE_FAMILIES[font.family] ?? SUBSTITUTE_FAMILIES['sans-serif'];
       if (font.kind === 'truetype') {
-        const loaded = await this.fonts.family(font.ref);
-        if (loaded) family = `"${loaded}"`;
+        // Linked fonts follow the base font: the browser takes each character from the first
+        // family that has it, as font linking asks (MO:DCA FQN X'7E').
+        const loaded = (await Promise.all([font.ref, ...(font.linked ?? [])].map((ref) => this.fonts.family(ref)))).filter(Boolean);
+        if (loaded.length) family = loaded.map((f) => `"${f}"`).join(', ');
       }
       ctx.font = `${font.size}px ${family}`;
       ctx.textBaseline = 'alphabetic';
       const chars = run.chars ?? [...run.text];
       if (font.kind === 'substitute') this.#substituteWords(ctx, run, chars, font.size);
+      else if (font.kind === 'truetype' && font.charRotation) this.#rotatedChars(ctx, run, chars, font);
       else chars.forEach((ch, i) => { if (ch && ch !== ' ') ctx.fillText(ch, run.dx[i], 0); });
     }
     ctx.restore();
+  }
+
+  /**
+   * Draws TrueType characters with a character rotation (clockwise to the inline direction). At
+   * 90° and 270° (vertical writing) the em box follows the character position along the inline
+   * direction and the character is centered on the baseline (MO:DCA "Simulating Vertical
+   * Metrics": baseline offset = black box start + width − escapement/2; em box centered on the
+   * font's ascender and descender); at 180° the character stands on its head.
+   * @param {CanvasRenderingContext2D} ctx Context in the run's frame.
+   * @param {object} run Glyph run (with `widths`, the horizontal escapements).
+   * @param {string[]} chars Characters.
+   * @param {object} font Font descriptor (size, charRotation, ascender, descender).
+   * @returns {void}
+   */
+  #rotatedChars(ctx, run, chars, font) {
+    const em = font.size;
+    const asc = font.ascender ?? em * 0.8;
+    const desc = font.descender ?? -em * 0.2;
+    const top = (em - (asc - desc)) / 2 + asc; // top of the em box above the baseline
+    const r = font.charRotation;
+    chars.forEach((ch, i) => {
+      if (!ch || ch === ' ') return;
+      const e = run.widths?.[i] ?? em / 2;
+      ctx.save();
+      ctx.translate(run.dx[i], 0);
+      ctx.rotate((r * Math.PI) / 180);
+      if (r === 270) ctx.fillText(ch, -e / 2, top);
+      else if (r === 90) ctx.fillText(ch, -e / 2, top - em);
+      else ctx.fillText(ch, -e, 0);
+      ctx.restore();
+    });
   }
 
   /**

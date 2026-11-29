@@ -1,0 +1,69 @@
+/**
+ * SVG objects (T360, AFPC SVG Subset): recognized by OID or content (also gzip-compressed),
+ * presentation space from X'9C' on the Include Object, else the SVG's absolute size (1 px = 1/96
+ * inch), else the including page; the viewer gets the SVG text.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
+import { containerFormat } from '../../src/lib/objcontainer/object-container.js';
+import { svgSize, svgText, withSvgSize } from '../../src/lib/objcontainer/svg.js';
+import { bytes, field, uint, ebcdic, triplet, group, resource, resourceGroup, documentOf, environmentGroup, ID } from '../helpers/afp-builder.js';
+
+const enc = (s) => new TextEncoder().encode(s);
+const SVG_OID = triplet(0x10, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x06, 0x07, 0x2b, 0x12, 0x00, 0x04, 0x01, 0x01, 68, ...Array(7).fill(0));
+
+/**
+ * Compresses with gzip.
+ * @param {Uint8Array} data Data.
+ * @returns {Promise<Uint8Array>} gzip bytes.
+ */
+async function gzip(data) {
+  return new Uint8Array(await new Response(new Blob([data]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+}
+
+test('sizes, format detection and SVGZ', async () => {
+  assert.deepEqual(svgSize('<?xml version="1.0"?><!-- <svg width="1px"> --><svg xmlns="x" width="2in" height="96px">'), { width: 2880, height: 1440 });
+  assert.deepEqual(svgSize('<svg width="25.4mm" height="72pt"/>'), { width: 1440, height: 1440 });
+  assert.equal(svgSize('<svg width="100%" height="50%"/>'), null);
+  assert.equal(svgSize('<svg viewBox="0 0 10 10"/>'), null);
+  assert.equal(withSvgSize('<svg width="1" viewBox="0 0 1 1"><svg width="9"/></svg>', 20, 10), '<svg width="20" height="10" viewBox="0 0 1 1"><svg width="9"/></svg>');
+  assert.equal(containerFormat(enc('﻿<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg"/>')), 'svg');
+  assert.equal(containerFormat(enc('<html/>')), 'other');
+  const z = await gzip(enc('<svg/>'));
+  assert.equal(containerFormat(z, '1.3.18.0.4.1.1.68'), 'svg');
+  assert.equal(await svgText(z), '<svg/>');
+});
+
+/**
+ * Renders a page that includes an SVG container resource.
+ * @param {string} svg SVG text.
+ * @param {Uint8Array} [ps] X'9C' triplet on the IOB.
+ * @returns {Promise<object>} The image item.
+ */
+async function svgItem(svg, ps = bytes()) {
+  const name = ebcdic('SVG00001', 8);
+  const container = bytes(field(ID.BOC, bytes(name, SVG_OID)), field(ID.OCD, await gzip(enc(svg))), field(ID.EOC, name));
+  // IOB at (0, 0), area 2 × 1 inch, mapping "position" (X'00') so the presentation space keeps its size.
+  const iob = field('D3AFC3', bytes(ebcdic('SVG00001', 8), 0x00, 0x92, uint(0, 3), uint(0, 3), uint(0, 2), uint(0x2d00, 2), uint(0, 3), uint(0, 3), 0x01,
+    triplet(0x4b, 0x00, 0x00, uint(14400, 2), uint(14400, 2)), triplet(0x4c, 0x02, uint(2880, 3), uint(1440, 3)), triplet(0x04, 0x00), ps));
+  const doc = bytes(resourceGroup(resource('SVG00001', 0x92, container)), documentOf('SVGDOC', group(ID.BPG, 'PAGE0001', environmentGroup(), iob)));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(doc, 'svg.afp')], 'file');
+  const item = (await ws.getRenderModel(ws.listDocuments()[0]?.id ?? f.id, 1)).items.find((i) => i.type === 'image');
+  const px = await ws.getImagePixels(item.imageRef);
+  return { item, text: new TextDecoder().decode(px.encodedBytes), mime: px.mimeType };
+}
+
+test('presentation space: X\'9C\', else the SVG size, else the page', async () => {
+  const own = await svgItem('<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="0.5in"/>');
+  assert.deepEqual([own.item.rect.width, own.item.rect.height, own.item.svgSize.width, own.item.svgSize.height], [1440, 720, 96, 48]);
+  assert.equal(own.mime, 'image/svg+xml');
+  assert.match(own.text, /width="1in"/);
+  // X'9C': 1440 units per 10 inches, 288 × 144 units = 2 × 1 inch, overrides the SVG's size.
+  const ps = triplet(0x9c, 0, 0, 0x01, 0x00, 0x00, uint(1440, 2), uint(1440, 2), uint(288, 3), uint(144, 3));
+  const given = await svgItem('<svg xmlns="http://www.w3.org/2000/svg" width="1in" height="0.5in"/>', ps);
+  assert.deepEqual([given.item.rect.width, given.item.rect.height], [2880, 1440]);
+  const page = await svgItem('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>');
+  assert.deepEqual([page.item.rect.width, page.item.rect.height], [11906, 16838]);
+});

@@ -13,7 +13,7 @@
 
 import { ebcdicName, u } from '../modca/bytes.js';
 import { fieldData, collectFields } from '../modca/access.js';
-import { decodeBeginName } from '../modca/structures.js';
+import { decodeBeginName, fontLinks } from '../modca/structures.js';
 import { isFontOid } from '../objcontainer/object-types.js';
 
 /** Begin field category → resource type. */
@@ -154,7 +154,8 @@ export class ResourceCatalog {
    */
   async #addInline(file, brsRow) {
     const { index } = file;
-    const info = decodeBeginName(await fieldData(file, brsRow), 10);
+    const brs = await fieldData(file, brsRow);
+    const info = decodeBeginName(brs, 10);
     const inner = index.children(brsRow).find((r) => (index.id[r] >> 8) === 0xd3a8 && BEGIN_TYPE.has(index.id[r] & 0xff));
     if (inner === undefined) return;
     let type = BEGIN_TYPE.get(index.id[inner] & 0xff);
@@ -180,8 +181,11 @@ export class ResourceCatalog {
     // Resource groups of a document are its inline resources; those of a separate resource file
     // (e.g. a resource group written next to a document) serve every document, like any other
     // opened resource file (FR-020).
-    if (file.kind === 'document') this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: 'inline', documentFileId: file.id });
-    else this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: file.source });
+    // Linked fonts of a TrueType/OpenType font (FQN X'7E' on the BRS), by base font name.
+    const links = type === 'truetypeFont' ? fontLinks(brs, 10) : null;
+    const extra = links?.size ? { links } : {};
+    if (file.kind === 'document') this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: 'inline', documentFileId: file.id, ...extra });
+    else this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: file.source, ...extra });
   }
 
   /**

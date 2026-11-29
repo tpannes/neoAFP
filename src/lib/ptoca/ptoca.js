@@ -63,7 +63,7 @@ export const NAMED_COLORS = Object.freeze({
 
 /**
  * @typedef {object} TextSegment
- * @property {'text'} type Segment type.
+ * @property {'text'|'glyphRun'} type Segment type.
  * @property {number} i Inline position of the first glyph (page units).
  * @property {number} b Baseline position (page units).
  * @property {number} iDeg Inline direction in degrees.
@@ -72,6 +72,9 @@ export const NAMED_COLORS = Object.freeze({
  * @property {string} color RGB color.
  * @property {{id: string|number, unicode: string, code: number, di: number}[]} glyphs Glyphs with
  *   their code points (one or two bytes) and inline offsets.
+ * @property {{name: string|null}} [glyphRun] Set for a GLC chain (type 'glyphRun'): the glyphs are
+ *   glyph IDs of the current TrueType/OpenType font (or the linked font `name`), with `db`
+ *   baseline offsets; `text` holds the code points of the chain's UCT.
  */
 
 /**
@@ -316,8 +319,26 @@ export function runPtoca(parts, ctx) {
         if (previous !== 0x98 && sea) text(sea);
         break;
       case 0x9a: break; // SKI: key information for ENC
-      case 0x6c: glc = { advance: s(d, 0, 2) * k }; unknown.add(0x6d); break; // GLC (glyphs not drawn yet, T395)
-      case 0x8a: case 0x8c: case 0x8e: break; // GIR, GAR, GOR: part of a GLC chain
+      case 0x6c: { // GLC: IADVNCE, OIDLGTH, FFNLGTH, 4 reserved, font OID, full font name (UTF-16BE)
+        const oidLen = d[2] ?? 0;
+        const nameBytes = d.subarray(8 + oidLen, 8 + oidLen + (d[3] ?? 0));
+        let name = '';
+        for (let x = 0; x + 1 < nameBytes.length; x += 2) name += String.fromCharCode((nameBytes[x] << 8) | nameBytes[x + 1]);
+        glc = { advance: s(d, 0, 2) * k, start: st.i, b: st.b + st.tbm, name: name || null, glyphs: [], last: [], text: null };
+        break;
+      }
+      case 0x8a: // GIR: glyph IDs of a grouping
+        if (glc) glc.last = Array.from({ length: (d.length - 2) >> 1 }, (_, x) => u(d, 2 + 2 * x, 2));
+        break;
+      case 0x8c: // GAR: advance of each glyph from the start of the chain (i-direction)
+        if (glc) {
+          glc.last.forEach((id, x) => glc.glyphs.push({ id, di: (d.length >= 4 + 2 * x ? u(d, 2 + 2 * x, 2) : 0) * k, db: 0 }));
+          glc.group = glc.glyphs.length - glc.last.length;
+        }
+        break;
+      case 0x8e: // GOR: offsets from the baseline, positive towards the i-axis
+        if (glc) glc.last.forEach((_, x) => { const g = glc.glyphs[glc.group + x]; if (g) g.db = -s(d, 2 + 2 * x, 2) * k || 0; });
+        break;
       case 0x6a: break; // UCT: its code points are handled by the main loop
       default: unknown.add(type);
     }
@@ -363,12 +384,20 @@ export function runPtoca(parts, ctx) {
         // like TRN data (PTOCA "Unicode Complex Text", no complex text processing here).
         const n = Math.min(u(body, 2, 2), data.length - pos);
         if (!glc) text(data.subarray(pos, pos + n));
+        else glc.text = data.subarray(pos, pos + n);
         pos += n;
         textStart = pos;
         chained = false;
       }
       if (glc && !chained) {
-        // End of the GLC chain: the current inline position moves by IADVNCE.
+        // End of the GLC chain: its glyphs are drawn from the chain's start position (unless
+        // suppressed), then the current inline position moves by IADVNCE (PTOCA "GLC").
+        if (st.suppressing === null && glc.glyphs.length) {
+          const f = font();
+          const unicode = glc.text ? f.split(glc.text).map(({ code }) => f.glyph(code).unicode).join('') : null;
+          segments.push({ type: 'glyphRun', i: glc.start, b: glc.b, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec,
+            part, glyphs: glc.glyphs.map((g) => ({ id: g.id, di: g.di, db: g.db, unicode: '', code: g.id })), glyphRun: { name: glc.name }, text: unicode });
+        }
         if (glc.advance) moveInline(st.i + glc.advance, 'rmi');
         glc = null;
       }

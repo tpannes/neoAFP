@@ -15,7 +15,8 @@ import { decodeIOB, decodeBeginName, readCommonTriplets } from '../modca/structu
 import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor, specifiedColor, encryptionOf, encryptedItems } from '../render/page-renderer.js';
 import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
-import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT } from './object-types.js';
+import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT, OID_SVG, OID_TIFF_SUBSET } from './object-types.js';
+import { svgText, svgSize } from './svg.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
 import { colorSpecField } from '../render/color-spec.js';
@@ -31,10 +32,11 @@ const OBJECT_TYPES = { 0x92: 'objectContainer', 0xfb: 'image', 0xbb: 'graphics',
  * Recognizes the format of container data.
  * @param {Uint8Array} d Data.
  * @param {string|null} oid Object type identifier.
- * @returns {'pdf'|'jpeg'|'png'|'gif'|'tiff'|'jpeg2000'|'truetype'|'other'} Format.
+ * @returns {'pdf'|'jpeg'|'png'|'gif'|'tiff'|'jpeg2000'|'svg'|'truetype'|'other'} Format.
  */
 export function containerFormat(d, oid = null) {
   if (isFontOid(oid)) return 'truetype';
+  if (oid === OID_SVG) return 'svg'; // also gzip-compressed (SVGZ)
   const head = String.fromCharCode(...d.subarray(0, 8));
   if (head.startsWith('%PDF')) return 'pdf';
   if (d[0] === 0xff && d[1] === 0xd8) return 'jpeg';
@@ -42,6 +44,7 @@ export function containerFormat(d, oid = null) {
   if (head.startsWith('GIF8')) return 'gif';
   if (head.startsWith('II*\x00') || head.startsWith('MM\x00*')) return 'tiff';
   if (isJpeg2000(d)) return 'jpeg2000';
+  if (/^(\ufeff|\xef\xbb\xbf)?\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg|<svg[\s>])/i.test(String.fromCharCode(...d.subarray(0, 256)))) return 'svg';
   return 'other';
 }
 
@@ -142,9 +145,12 @@ export function pdfPageSize(d) {
  * @param {{x: number, y: number}|null} [resolution] Image Resolution (X'9A') of the including IOB, in dpi.
  * @param {{color: string, spec: object|null}|null} [defaultColor] Color Specification (X'4E') of the
  *   including IOB.
+ * @param {{presentationSpace?: object|null, pageWidth?: number, pageHeight?: number}} [space]
+ *   SVG presentation space: Object Container Presentation Space Size (X'9C') of the IOB, and the
+ *   size of the including page or overlay in page units.
  * @returns {Promise<object[]>} Render items.
  */
-async function renderContainerContent(r, file, row, area, source, pdfPage = 1, resolution = null, defaultColor = null) {
+async function renderContainerContent(r, file, row, area, source, pdfPage = 1, resolution = null, defaultColor = null, space = {}) {
   const c = await readContainer(file, row);
   // Metadata Objects are not presentation objects (MO:DCA "Metadata Objects in AFP").
   if (c.oid === OID_METADATA) return [];
@@ -165,9 +171,11 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
   }
   if (c.format === 'jpeg' || c.format === 'png' || c.format === 'gif' || c.format === 'tiff') {
     // Multi-page TIFF: the Object Offset triplet X'5A' on the IOB selects the image (as for PDF).
-    const hdr = c.format === 'tiff' ? readTiff(c.bytes, pdfPage) : imageHeader(c.bytes, c.format);
+    // Only the AFPC TIFF Subset uses an alpha sample as transparency (MO:DCA registry; "TIFF" and
+    // "TIFF without Transparency" do not).
+    const hdr = c.format === 'tiff' ? readTiff(c.bytes, pdfPage, { alpha: c.oid === OID_TIFF_SUBSET }) : imageHeader(c.bytes, c.format);
     if (!hdr || !hdr.width) return unsupported(`${c.format.toUpperCase()} image could not be read`);
-    if (hdr.error && !hdr.bilevel && !hdr.rgba) return unsupported(hdr.error);
+    if (hdr.error && !hdr.bilevel && !hdr.rgba && !hdr.tiles) return unsupported(hdr.error);
     // Image resolution: the Image Resolution triplet X'9A' on the IOB, else on the container's
     // CDD; else TIFF's own tags; JPEG, PNG and GIF resolutions inside the object are unreliable or
     // ignored (MO:DCA registry, AFPC JPEG Subset "Other Issues"): the device resolution is used.
@@ -189,6 +197,19 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
     if (!hdr || !hdr.width) return unsupported('JPEG 2000 image could not be read');
     const place = placeInArea(area, hdr.width * 1440 / hdr.xRes, hdr.height * 1440 / hdr.yRes);
     return [{ type: 'pdf', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, pageNumber: 1, ...base }];
+  }
+  if (c.format === 'svg') {
+    // AFPC SVG Subset (T360): presentation space from X'9C' on the IOB, else the SVG's absolute
+    // width and height (1 px = 1/96 inch), else the including page or overlay (MO:DCA registry).
+    const text = await svgText(c.bytes);
+    if (text === null) return unsupported('SVG could not be read');
+    const ps = space.presentationSpace;
+    const given = ps?.width && ps?.height && ps.xUnits && ps.yUnits
+      ? { width: ps.width * toPageUnits(ps.xBase, ps.xUnits), height: ps.height * toPageUnits(ps.yBase, ps.yUnits) } : null;
+    const size = given ?? svgSize(text) ?? { width: space.pageWidth ?? area.width ?? 12240, height: space.pageHeight ?? area.height ?? 15840 };
+    const place = placeInArea(area, size.width, size.height);
+    return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, imageRef: `${file.id}:${row}`, colorSpace: 'svg',
+      svgSize: { width: size.width / 15, height: size.height / 15 }, ...base }];
   }
   if (c.format === 'truetype') return []; // font resource, not drawn by itself
   return unsupported(`object container format not supported${c.oid ? ` (${c.oid})` : ''}`);
@@ -243,7 +264,8 @@ async function cddTriplets(file, row) {
  */
 async function renderContainer(r, file, row, env, origin, areaOverride = null) {
   const area = (await readObjectArea(file, row, env, areaOverride)) ?? { x: 0, y: 0, width: null, height: null, contentX: 0, contentY: 0, mappingOption: null, rotation: 0 };
-  return renderContainerContent(r, file, row, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row });
+  return renderContainerContent(r, file, row, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, 1, null, null,
+    { pageWidth: env.width, pageHeight: env.height });
 }
 
 /**
@@ -285,7 +307,7 @@ async function renderIncludeObject(r, file, row, env, origin) {
     const enc = encryptionOf(await fieldData(target, entry.beginRow));
     if (enc) return encryptedItems(r, target, entry.beginRow, env, origin, area, enc);
     return renderContainerContent(r, target, entry.beginRow, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, iob.pdfPage ?? 1,
-      iob.imageResolution ?? null, area.defaultColor);
+      iob.imageResolution ?? null, area.defaultColor, { presentationSpace: iob.presentationSpace ?? null, pageWidth: env.width, pageHeight: env.height });
   }
   if (type === 'pageSegment' || type === 'overlay') {
     const segEnv = area.defaultColor && type === 'pageSegment' ? { ...env, defaultColor: area.defaultColor } : env;
@@ -309,8 +331,12 @@ registerObjectRenderer(IOB, renderIncludeObject);
 export async function containerPixels(file, row, page = 1) {
   const c = await readContainer(file, row);
   if (c.format === 'tiff') {
-    const t = readTiff(c.bytes, page);
-    return { width: t.width, height: t.height, bilevel: t.bilevel, rgba: t.rgba };
+    const t = readTiff(c.bytes, page, { alpha: c.oid === OID_TIFF_SUBSET });
+    return { width: t.width, height: t.height, bilevel: t.bilevel, rgba: t.rgba, tiles: t.tiles, orientation: t.orientation };
+  }
+  if (c.format === 'svg') {
+    const text = await svgText(c.bytes);
+    return { encodedBytes: new TextEncoder().encode(text ?? ''), mimeType: 'image/svg+xml' };
   }
   return { encodedBytes: c.bytes, mimeType: `image/${c.format}` };
 }

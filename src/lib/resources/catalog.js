@@ -39,6 +39,7 @@ import { readContainer, containerFormat, imageHeader, pdfPageSize } from '../obj
 import { COMPRESSIONS, selfDefiningFields } from '../ioca/ioca.js';
 import { parseIccProfile, embeddedProfile } from '../meta/icc.js';
 import { parseCmr } from '../meta/cmr.js';
+import { svgText, svgSize } from '../objcontainer/svg.js';
 import { manufacturerText } from '../meta/companies.js';
 import { sizeClass } from './size-class.js';
 import { iocaColorModel, imageColorModel, iccColorModel } from './color-model.js';
@@ -74,7 +75,7 @@ const IID = 0xd3a67b;
 const IOC = 0xd3a77b;
 const OBJECT_BEGINS = new Set([0xd3a8fb, 0xd3a8bb, 0xd3a8eb, 0xd3a892, 0xd3a87b, 0xd3a89b]);
 const PREVIEW_TYPES = new Set(['pageSegment', 'overlay', 'image', 'graphics', 'barcode', 'truetypeFont', 'codedFont', 'formDefinition']);
-const PREVIEW_FORMATS = new Set(['pdf', 'jpeg', 'png', 'gif', 'tiff', 'jpeg2000']);
+const PREVIEW_FORMATS = new Set(['pdf', 'jpeg', 'png', 'gif', 'tiff', 'jpeg2000', 'svg']);
 const PATTERN_TECHNOLOGY = { 0x05: 'Raster', 0x1e: 'CID-keyed', 0x1f: 'Type 1' };
 /** Font type of a pattern technology. */
 const PATTERN_FONT_TYPE = { 0x05: 'raster', 0x1e: 'cid', 0x1f: 'type1' };
@@ -347,6 +348,9 @@ async function describeContent(r, file, row) {
     if (data && format === 'pdf') {
       const page = pdfPageSize(data);
       if (page && !r.widthMm) setSize(page.width * 20, page.height * 20);
+    } else if (data && format === 'svg') {
+      const size = svgSize((await svgText(data)) ?? '');
+      if (size && !r.widthMm) setSize(size.width, size.height);
     } else if (data) {
       const head = imageHeader(data, format);
       if (head) {

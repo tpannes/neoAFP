@@ -13,6 +13,7 @@ import { readCodePage } from '../foca/code-page.js';
 import { readFontCharacterSet, metricsFor, glyphBitmap } from '../foca/font-character-set.js';
 import { gcgidToUnicode, learnFromCodePage, substituteFamily } from '../foca/gcgid-unicode.js';
 import { readFontMetrics } from '../foca/opentype.js';
+import { sfntOutlineReader } from '../foca/sfnt-outlines.js';
 import { loadCodePage, decode, codePageIdFromCcsid, isSingleByte } from '../codepages/index.js';
 import { collectFields, concat } from '../modca/access.js';
 
@@ -307,20 +308,86 @@ export class FontManager {
     const bytes = await this.#cached(entry, () => fontBytesOf(this.getFile(entry.fileId), entry));
     const metrics = readFontMetrics(bytes, entry.fontIndex ?? 0);
     const scale = em / metrics.unitsPerEm;
+    // Font linking (MO:DCA BRS, FQN X'7E'): characters the base font lacks come from the linked
+    // fonts, in their order; a linked font that is not there is reported and skipped.
+    const linked = [];
+    for (const linkName of entry.links?.get(name.toUpperCase()) ?? entry.links?.values().next().value ?? []) {
+      const e = await this.catalog.lookup('truetypeFont', linkName, { documentFileId: this.documentFileId });
+      if (!e) { this.#missing(linkName, 'truetypeFont', missing); continue; }
+      const m = readFontMetrics(await this.#cached(e, () => fontBytesOf(this.getFile(e.fileId), e)), e.fontIndex ?? 0);
+      linked.push({ ref: e.fontIndex === undefined ? e.id : `${e.id}:${e.fontIndex}`, metrics: m, scale: em / m.unitsPerEm, name: linkName, entry: e });
+    }
+    /**
+     * Finds the font that has a character: the base font, else the first linked font with it.
+     * @param {number} cp Code point.
+     * @returns {{metrics: object, scale: number, glyph: number}} Font metrics, scale and glyph.
+     */
+    const pick = (cp) => {
+      const own = metrics.cmap.get(cp);
+      if (own || !linked.length) return { metrics, scale, glyph: own ?? 0 };
+      const l = linked.find((f) => f.metrics.cmap.has(cp));
+      return l ? { metrics: l.metrics, scale: l.scale, glyph: l.metrics.cmap.get(cp) } : { metrics, scale, glyph: 0 };
+    };
+    // Vertical writing (character rotation 90° or 270°): the character increment is the advance
+    // height of the vmtx table, else one em (MO:DCA "Vertical Metrics", "Simulating Vertical
+    // Metrics"); the viewer centers the character on the baseline.
+    const rotation = spec.rotation ?? 0;
+    const vertical = rotation === 90 || rotation === 270;
     return this.#register({
       kind: 'truetype',
       entry,
-      descriptor: { kind: 'truetype', size: em, charRotation: spec.rotation ?? 0, name, fontIndex: entry.fontIndex ?? 0 },
+      // For glyph runs (PTOCA GLC): the font and its linked fonts with their metrics.
+      sources: [{ name, entry, metrics }, ...linked.map((l) => ({ name: l.name, entry: l.entry, metrics: l.metrics }))],
+      em,
+      descriptor: { kind: 'truetype', size: em, charRotation: rotation, name, fontIndex: entry.fontIndex ?? 0,
+        ...(linked.length ? { linked: linked.map((l) => l.ref) } : {}),
+        ...(rotation ? { ascender: metrics.ascender * scale, descender: metrics.descender * scale } : {}) },
       baselineIncrement: (metrics.ascender - metrics.descender) * scale * 1.2,
       underscore: { position: em * 0.1, width: Math.max(1, em * 0.05) },
       split: text.split,
       glyph(code) {
         const unicode = text.unicode(code);
-        const glyph = metrics.cmap.get(unicode.codePointAt(0) ?? 0) ?? 0;
-        return { id: code, unicode, advance: metrics.advance(glyph) * scale, variableSpace: false };
+        const f = pick(unicode.codePointAt(0) ?? 0);
+        const width = f.metrics.advance(f.glyph) * f.scale;
+        if (!vertical) return { id: code, unicode, advance: width, variableSpace: false };
+        const height = f.metrics.verticalAdvance ? f.metrics.verticalAdvance(f.glyph) * f.scale : em;
+        return { id: code, unicode, advance: height, width, variableSpace: false };
       },
     });
   }
+  /**
+   * Returns the font that draws the glyph IDs of a glyph run (PTOCA GLC chain): the current
+   * TrueType/OpenType font, or the linked font whose full name the GLC gives, as an outline font
+   * whose glyphs are its glyph IDs.
+   * @param {object} handle Current font (from resolve).
+   * @param {string|null} name Full font name from the GLC, if any.
+   * @returns {Promise<object|null>} Outline font handle with `descriptor` and `charOf(gid)`, or
+   *   null when the current font is not a TrueType/OpenType font with outlines.
+   */
+  async glyphFont(handle, name) {
+    if (handle?.kind !== 'truetype' || !handle.sources) return null;
+    const source = (name && handle.sources.find((x) => x.name.toUpperCase() === name.toUpperCase())) || handle.sources[0];
+    const key = `glyphs:${handle.ref}:${source.entry.id}`;
+    if (!this.bySpec.has(key)) {
+      this.bySpec.set(key, (async () => {
+        const bytes = await this.#cached(source.entry, () => fontBytesOf(this.getFile(source.entry.fileId), source.entry));
+        const reader = sfntOutlineReader(bytes, source.entry.fontIndex ?? 0);
+        if (!reader) return null;
+        // Characters of the glyphs (for search and text export): the cmap read backwards.
+        let chars = null;
+        const charOf = (gid) => {
+          if (!chars) { chars = new Map(); for (const [cp, g] of source.metrics.cmap) if (!chars.has(g)) chars.set(g, String.fromCodePoint(cp)); }
+          return chars.get(gid) ?? '';
+        };
+        return this.#register({
+          kind: 'outline', reader, charOf,
+          descriptor: { kind: 'outline', size: handle.em, charRotation: handle.descriptor.charRotation ?? 0, name: source.name, glyphIds: true },
+        });
+      })());
+    }
+    return this.bySpec.get(key);
+  }
+
   /**
    * How the text bytes for a TrueType/OpenType font become Unicode ("Using OpenType Fonts in an AFP
    * System", Chapter 8): a code page given on the MDR (its resource when available, else the

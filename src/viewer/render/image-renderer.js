@@ -6,6 +6,7 @@
 
 import { registerItemRenderer } from './canvas-renderer.js';
 import { toRgba } from '../../lib/ioca/color.js';
+import { withSvgSize } from '../../lib/objcontainer/svg.js';
 
 /** imageRef → Promise of a drawable image (or null if it cannot be shown). */
 const cache = new Map();
@@ -78,15 +79,41 @@ function tinted(image, hex) {
 }
 
 /**
+ * Loads an SVG object as an image of its presentation space. As an image the browser runs no
+ * scripts and loads no external resources, as the AFPC SVG Subset requires.
+ * @param {Uint8Array} bytes SVG text (UTF-8).
+ * @param {{width: number, height: number}|null} size Presentation space in CSS pixels.
+ * @returns {Promise<HTMLImageElement|null>} Image, or null if it cannot be shown.
+ */
+async function svgImage(bytes, size) {
+  if (typeof Image === 'undefined') return null;
+  let text = new TextDecoder().decode(bytes);
+  if (size) text = withSvgSize(text, size.width, size.height);
+  const url = URL.createObjectURL(new Blob([text], { type: 'image/svg+xml' }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return img;
+  } catch {
+    return null;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+/**
  * Turns pixel data from the worker into a drawable image.
  * @param {object} px Pixels from getImagePixels.
- * @param {{color?: string|null, tint?: string|null}} [options] color: color of the significant
- *   points of a bilevel image (IDD or Include Object); tint: color that a grayscale image is drawn
- *   in (Include Object or CDD Color Specification: black → the color, white → paper).
+ * @param {{color?: string|null, tint?: string|null, svgSize?: {width: number, height: number}|null}} [options]
+ *   color: color of the significant points of a bilevel image (IDD or Include Object); tint: color
+ *   that a grayscale image is drawn in (Include Object or CDD Color Specification: black → the
+ *   color, white → paper); svgSize: presentation space of an SVG object in CSS pixels.
  * @returns {Promise<CanvasImageSource|null>} Image.
  */
-async function toDrawable(px, { color = null, tint = null } = {}) {
+async function toDrawable(px, { color = null, tint = null, svgSize = null } = {}) {
   if (px.tiles) return composeTiles(px, color);
+  if (px.mimeType === 'image/svg+xml') return svgImage(px.encodedBytes, svgSize);
   if (px.encodedBytes || px.jpegBytes) {
     const bytes = px.encodedBytes ?? px.jpegBytes;
     const bitmap = await createImageBitmap(new Blob([bytes], { type: px.mimeType ?? 'image/jpeg' }));
@@ -179,7 +206,10 @@ async function combinePlanes(t) {
  */
 async function composeTiles(px, color = null) {
   if (!px.width || !px.height) return null;
-  const canvas = makeCanvas(px.width, px.height);
+  // TIFF Orientation (JPEG tiles): compose in the stored size, then turn (lib tiff.js oriented).
+  const o = px.orientation ?? 1;
+  const swap = o >= 5;
+  const canvas = makeCanvas(swap ? px.height : px.width, swap ? px.width : px.height);
   const ctx = canvas.getContext('2d');
   for (const t of px.tiles) {
     if (!t.width || !t.height) continue;
@@ -236,7 +266,28 @@ async function composeTiles(px, color = null) {
     }
     ctx.drawImage(tile, t.x, t.y);
   }
-  return canvas;
+  return o > 1 ? turned(canvas, o) : canvas;
+}
+
+/**
+ * Turns an image as the TIFF Orientation tag says (2 mirrored, 3 turned 180°, 4 flipped, 5–8 with
+ * rows and columns swapped; TIFF 6.0 §8).
+ * @param {CanvasImageSource & {width: number, height: number}} src Image as stored.
+ * @param {number} o Orientation 2–8.
+ * @returns {OffscreenCanvas|HTMLCanvasElement} Turned image.
+ */
+function turned(src, o) {
+  const w = src.width;
+  const h = src.height;
+  const swap = o >= 5;
+  const out = makeCanvas(swap ? h : w, swap ? w : h);
+  const ctx = out.getContext('2d');
+  // Maps a stored pel (x, y) to the shown one, as in tiff.js: [a c e; b d f].
+  const m = { 2: [-1, 0, 0, 1, w, 0], 3: [-1, 0, 0, -1, w, h], 4: [1, 0, 0, -1, 0, h], 5: [0, 1, 1, 0, 0, 0],
+    6: [0, 1, -1, 0, h, 0], 7: [0, -1, -1, 0, h, w], 8: [0, -1, 1, 0, 0, w] }[o];
+  ctx.setTransform(...m);
+  ctx.drawImage(src, 0, 0);
+  return out;
 }
 
 /** Images whose pixels come inside the render model (e.g. GOCA images), cached per item. */
@@ -263,10 +314,10 @@ registerItemRenderer('image', async (ctx, item, renderer) => {
     return;
   }
   // The same image can be included with different colors (Include Object Color Specification).
-  const key = `${item.imageRef}|${item.imageColor ?? ''}|${item.grayTint ?? ''}`;
+  const key = `${item.imageRef}|${item.imageColor ?? ''}|${item.grayTint ?? ''}|${item.svgSize ? `${item.svgSize.width}x${item.svgSize.height}` : ''}`;
   if (!cache.has(key)) {
     cache.set(key, renderer.client.request({ method: 'getImagePixels', args: [item.imageRef], priority: 'high' })
-      .then((px) => toDrawable(px, { color: item.imageColor ?? null, tint: item.grayTint ?? null })).catch(() => null));
+      .then((px) => toDrawable(px, { color: item.imageColor ?? null, tint: item.grayTint ?? null, svgSize: item.svgSize ?? null })).catch(() => null));
   }
   const image = await cache.get(key);
   if (!image) return;

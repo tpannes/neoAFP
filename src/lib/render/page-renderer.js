@@ -393,6 +393,29 @@ async function renderText(r, file, row, env, origin) {
   const items = [];
   for (const seg of segments) {
     const font = fonts.get(seg.lid) ?? defaultFont;
+    if (seg.type === 'glyphRun') {
+      // Glyph run (PTOCA GLC chain, T395): glyph IDs of the TrueType/OpenType font, placed by
+      // their advances and baseline offsets; the UCT's code points are the run's text.
+      const gf = await r.fonts.glyphFont(font, seg.glyphRun.name);
+      if (!gf) {
+        r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: index.offset[row],
+          params: { file: file.path, reason: 'PTOCA glyph run (GLC) without a TrueType/OpenType font' } });
+        continue;
+      }
+      const [x, y] = textToPage(seg.i, seg.b, seg.iDeg, seg.bDeg, space);
+      const chars = seg.glyphs.map((g) => gf.charOf(g.id));
+      const lineHeight = font.baselineIncrement || 240;
+      const lastDi = seg.glyphs.reduce((m, g) => Math.max(m, g.di), 0);
+      items.push({
+        type: 'glyphRun', x, y, rotation: seg.iDeg, color: seg.color, ...colorSpecField(seg.colorSpec), font: gf.descriptor,
+        extent: { inline: lastDi + (font.descriptor.size ?? 240) * 0.6, ascent: lineHeight * 0.7, descent: lineHeight * 0.2 },
+        ids: seg.glyphs.map((g) => g.id), dx: seg.glyphs.map((g) => g.di),
+        ...(seg.glyphs.some((g) => g.db) ? { dy: seg.glyphs.map((g) => g.db) } : {}),
+        chars, text: seg.text ?? chars.join(''), codes: seg.glyphs.map((g) => g.id),
+        sourceField: row, textField: partRows[seg.part] ?? row, fileId: file.id,
+      });
+      continue;
+    }
     // A coded font's Metric Adjustment moves its characters along the baseline axis (FOCA X'79').
     const [x, y] = textToPage(seg.i, seg.b + (font.baselineShift ?? 0), seg.iDeg, seg.bDeg, space);
     // Extent of the run (for the "content outside the page" check, content-bounds.js): length
@@ -405,6 +428,8 @@ async function renderText(r, file, row, env, origin) {
       type: 'glyphRun', x, y, rotation: seg.iDeg, color: seg.color, ...colorSpecField(seg.colorSpec), font: font.descriptor, extent,
       ids: seg.glyphs.map((g) => g.id), dx: seg.glyphs.map((g) => g.di),
       chars: seg.glyphs.map((g) => g.unicode), text: seg.glyphs.map((g) => g.unicode).join(''), codes: seg.glyphs.map((g) => g.code),
+      // Rotated TrueType characters: their horizontal escapement, to center them on the baseline.
+      ...(font.kind === 'truetype' && font.descriptor.charRotation ? { widths: seg.glyphs.map((g) => font.glyph(g.code)?.width ?? font.glyph(g.code)?.advance ?? 0) } : {}),
       sourceField: row, textField: partRows[seg.part] ?? row, fileId: file.id,
     });
   }

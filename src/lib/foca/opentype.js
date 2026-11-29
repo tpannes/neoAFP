@@ -179,7 +179,9 @@ function readCmap(d, table) {
  * @param {Uint8Array} d Font file bytes.
  * @param {number} [fontIndex] Font in a collection.
  * @returns {{unitsPerEm: number, ascender: number, descender: number,
- *   cmap: Map<number, number>, advance: (glyph: number) => number}} Metrics in font units.
+ *   cmap: Map<number, number>, advance: (glyph: number) => number,
+ *   verticalAdvance: ((glyph: number) => number)|null}} Metrics in font units; verticalAdvance only
+ *   for fonts with vhea and vmtx tables.
  */
 export function readFontMetrics(d, fontIndex = 0) {
   const base = fontOffsets(d)[fontIndex] ?? 0;
@@ -196,5 +198,10 @@ export function readFontMetrics(d, fontIndex = 0) {
     if (!hmtx || hMetrics === 0) return unitsPerEm / 2;
     return u(d, hmtx.offset + 4 * Math.min(glyph, hMetrics - 1), 2);
   };
-  return { unitsPerEm, ascender, descender, cmap: cmapTable ? readCmap(d, cmapTable) : new Map(), advance };
+  // Vertical metrics (vhea, vmtx): the advance height of vertical writing, if the font has it.
+  const vhea = tables.get('vhea');
+  const vmtx = tables.get('vmtx');
+  const vMetrics = vhea ? u(d, vhea.offset + 34, 2) : 0;
+  const verticalAdvance = vmtx && vMetrics ? (glyph) => u(d, vmtx.offset + 4 * Math.min(glyph, vMetrics - 1), 2) : null;
+  return { unitsPerEm, ascender, descender, cmap: cmapTable ? readCmap(d, cmapTable) : new Map(), advance, verticalAdvance };
 }

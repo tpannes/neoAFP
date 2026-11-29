@@ -56,7 +56,7 @@ test('RGB with alpha and grayscale with alpha drop the alpha; WhiteIsZero is inv
 });
 
 test('unsupported photometric interpretations fail with a reason instead of wrong colors', () => {
-  assert.match(readTiff(tiff(1, 1, 8, 3, [0, 0, 0])).error, /PhotometricInterpretation 8/);
+  assert.match(readTiff(tiff(1, 1, 10, 3, [0, 0, 0])).error, /PhotometricInterpretation 10/);
 });
 
 test('palette images use their ColorMap', () => {

@@ -80,6 +80,10 @@ export function readCommonTriplets(d) {
       case 0x50: out.userDataEncoding = u(body, 2, 2); break; // ESidUD (bytes 4–5 of the triplet)
       case 0x4e: out.colorSpecification = body; break; // Color Specification (as in Set Extended Text Color)
       case 0x5d: out.horizontalScale = u(body, 0, 2); break;
+      case 0x9c: // Object Container Presentation Space Size: PDFSize, then (optional) bases, units, size
+        out.presentationSpace = { pdfSize: body[2], ...(body.length >= 15 ? { xBase: body[3], yBase: body[4], xUnits: u(body, 5, 2), yUnits: u(body, 7, 2),
+          width: u(body, 9, 3), height: u(body, 12, 3) } : {}) };
+        break;
       case 0x9a: { // Image Resolution: reserved (2), XBase, YBase, XResol, YResol (per 10 in / 10 cm)
         const dpi = (base, v) => (base === 1 ? (v / 10) * 2.54 : v / 10);
         if (u(body, 4, 2) && u(body, 6, 2)) out.imageResolution = { x: dpi(body[2], u(body, 4, 2)), y: dpi(body[3], u(body, 6, 2)) };
@@ -94,6 +98,32 @@ export function readCommonTriplets(d) {
 }
 
 /** Fully Qualified Name types used below. */
+/**
+ * Reads the font links of a Begin Resource of a TrueType/OpenType font or collection (MO:DCA
+ * BRS, "Using the BRS to Envelop Inline TrueType/OpenType Resources"): Data-object Font Linked
+ * Font Identifier triplets (FQN type X'7E', full font names) belong to the base font named before
+ * them, by FQN type X'01' (font container) or X'6E' (each font of a collection), in order.
+ * @param {Uint8Array} d Field data.
+ * @param {number} [tripletStart] Offset of the triplets (BRS: 10).
+ * @returns {Map<string, string[]>} Base font full name (upper case) → linked font full names.
+ */
+export function fontLinks(d, tripletStart = 10) {
+  const out = new Map();
+  let ccsid = 500;
+  let base = null;
+  for (const { id, body } of triplets(d, tripletStart)) {
+    if (id === 0x01 && u(body, 0, 2) === 0) ccsid = u(body, 2, 2);
+    if (id !== 0x02) continue;
+    if (body[0] === 0x01 || body[0] === 0x6e) {
+      base = fqnName(body, ccsid).toUpperCase();
+      if (!out.has(base)) out.set(base, []);
+    } else if (body[0] === 0x7e && base) {
+      out.get(base).push(fqnName(body, ccsid));
+    }
+  }
+  return out;
+}
+
 export const FQN = Object.freeze({
   REPLACE_FIRST_GID: 0x01, RESOURCE_OBJECT: 0x84, CODE_PAGE: 0x85, CHARACTER_SET: 0x86,
   CODED_FONT: 0x8e, OVERLAY: 0xb0, DATA_OBJECT_INTERNAL: 0xbe, DATA_OBJECT_EXTERNAL: 0xde,

@@ -12,7 +12,7 @@ import { readContainer } from '../objcontainer/object-container.js';
 const AFP_EXTENSIONS = { pageSegment: 'PSG', overlay: 'OVL', fontCharacterSet: 'CHS', codePage: 'CDP', codedFont: 'FON', formDefinition: 'FDF' };
 /** Extension and MIME type by object container format or resource type. */
 const DATA_TYPES = {
-  pdf: ['pdf', 'application/pdf'], jpeg: ['jpg', 'image/jpeg'], png: ['png', 'image/png'], gif: ['gif', 'image/gif'],
+  pdf: ['pdf', 'application/pdf'], svg: ['svg', 'image/svg+xml'], jpeg: ['jpg', 'image/jpeg'], png: ['png', 'image/png'], gif: ['gif', 'image/gif'],
   tiff: ['tif', 'image/tiff'], iccProfile: ['icc', 'application/vnd.iccprofile'], colorManagementResource: ['cmr', 'application/octet-stream'],
   'TrueType': ['ttf', 'font/ttf'], 'OpenType (CFF)': ['otf', 'font/otf'], 'TrueType collection': ['ttc', 'font/collection'],
 };
