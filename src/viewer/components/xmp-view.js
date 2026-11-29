@@ -4,7 +4,8 @@
  * file. One packet shows where it comes from (Metadata Object or embedded in JPEG, PNG, TIFF or
  * PDF), its format and compression, what it belongs to, its properties as a table ("prefix:name",
  * the namespace in the tooltip; arrays one value per line, language alternatives with their
- * language) and, folded, the XML text: colored, and indented on request.
+ * language) and, folded, the XML text: colored, and indented on request. AFP Tagging packets
+ * (format AFPT) also show their document structure with links to the tagged content (T400).
  */
 
 import { t } from '../i18n/i18n.js';
@@ -145,9 +146,76 @@ export function xmpBlock(packet, { owner = false } = {}) {
       table.append(tr);
     }
     box.append(table);
-  } else {
+  } else if (!packet.tagging) {
     box.append(el('p', t(packet.format === 'XMP' ? 'xmp.noProperties' : 'xmp.otherFormat', { format: packet.format ?? '?' }), 'detail-note'));
   }
+  if (packet.tagging) box.append(taggingBlock(packet.tagging));
   if (packet.rawText) box.append(rawBlock(packet.rawText));
+  return box;
+}
+
+/**
+ * Collects the resolved targets of a node and its descendants.
+ * @param {object} node Tagging node.
+ * @returns {object[]} Targets that point to a page.
+ */
+function targetsOf(node) {
+  return [...node.tags.map((t) => t.target).filter((t) => t?.pageNumber), ...node.children.flatMap(targetsOf)];
+}
+
+/**
+ * Builds the AFP Tagging tree (T400): one line per structure node with its type, its place in
+ * the reading order, its texts, link and languages; "Show" marks what the node tags on its page.
+ * @param {object} tagging Tagging model (lib meta/afp-tagging.js, with resolved targets).
+ * @returns {HTMLElement} Section.
+ */
+function taggingBlock(tagging) {
+  const box = el('details', undefined, 'xmp-tagging');
+  box.open = true;
+  const lang = tagging.afpLang ?? tagging.xmlLang;
+  box.append(el('summary', `${t('tagging.title')} · ${t('tagging.tags', { count: tagging.tagCount })}${lang ? ` · ${lang}` : ''}`));
+  const list = (nodes) => {
+    const ul = el('ul', undefined, 'tagging-tree');
+    for (const node of nodes) ul.append(item(node));
+    return ul;
+  };
+  const item = (node) => {
+    const li = el('li');
+    const line = el('div', undefined, 'tagging-node');
+    line.append(el('span', node.type || '?', 'tagging-type mono'));
+    if (node.order) {
+      const order = el('span', `#${node.order}`, 'tagging-order');
+      order.title = t('tagging.order', { n: node.order });
+      line.append(order);
+    }
+    const lang = node.afpLang ?? node.xmlLang;
+    if (lang) line.append(el('span', lang, 'xmp-lang'));
+    if (node.fromPage) line.append(el('span', node.toPage && node.toPage !== node.fromPage ? t('tagging.pages', { from: node.fromPage, to: node.toPage }) : t('tagging.page', { page: node.fromPage }), 'detail-note'));
+    const targets = targetsOf(node);
+    if (targets.length) {
+      const show = el('button', t('tagging.show'), 'link-button');
+      show.addEventListener('click', () => show.dispatchEvent(new CustomEvent('showtagging', {
+        bubbles: true, composed: true, detail: { fileId: tagging.fileId, targets },
+      })));
+      line.append(show);
+    }
+    li.append(line);
+    const facts = [];
+    for (const a of node.actualText) facts.push([t('tagging.actualText'), a.text, a.lang]);
+    for (const a of node.alt) facts.push([t('tagging.alt'), a.text, a.lang]);
+    if (node.hyperlink) facts.push([t('tagging.link'), node.hyperlink, null]);
+    for (const tag of node.tags) if (tag.target?.error) facts.push([t('tagging.unresolved'), tag.target.error, null]);
+    if (node.hasPrivate) facts.push([t('tagging.private'), '', null]);
+    for (const [label, text, factLang] of facts) {
+      const fact = el('div', undefined, 'tagging-fact');
+      fact.append(el('span', label, 'tagging-label'), ' ');
+      if (factLang) fact.append(el('span', factLang, 'xmp-lang'), ' ');
+      if (text) fact.append(text);
+      li.append(fact);
+    }
+    if (node.children.length) li.append(list(node.children));
+    return li;
+  };
+  box.append(list(tagging.nodes));
   return box;
 }

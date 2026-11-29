@@ -13,6 +13,9 @@ export const OID_METADATA = '1.3.18.0.4.1.1.67';
 export const OID_PDF_TRANSPARENT = '1.3.18.0.4.1.1.49';
 export const OID_SVG = '1.3.18.0.4.1.1.68';
 export const OID_TIFF_SUBSET = '1.3.18.0.4.1.1.66';
+export const OID_DIB_WINDOWS = '1.3.18.0.4.1.1.17';
+export const OID_DIB_OS2 = '1.3.18.0.4.1.1.18';
+export const OID_PCX = '1.3.18.0.4.1.1.19';
 export const OID_PDF_MULTIPAGE_TRANSPARENT = '1.3.18.0.4.1.1.64';
 
 /** The OIDs with their names and references. */
@@ -24,6 +27,9 @@ export const OBJECT_TYPE_TABLE = specTable('MO:DCA Reference (AFPC-0004-11)', 'T
   [OID_PDF_TRANSPARENT, '', 'PDF Single-page Object with Transparency'],
   [OID_SVG, '', 'AFPC SVG Subset'],
   [OID_TIFF_SUBSET, '', 'AFPC TIFF Subset'],
+  [OID_DIB_WINDOWS, '', 'DIB, Windows Version'],
+  [OID_DIB_OS2, '', 'DIB, OS/2 PM Version'],
+  [OID_PCX, '', 'PCX'],
   [OID_PDF_MULTIPAGE_TRANSPARENT, '', 'PDF Multiple Page - with Transparency - File'],
 ]);
 

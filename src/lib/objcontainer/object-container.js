@@ -15,7 +15,8 @@ import { decodeIOB, decodeBeginName, readCommonTriplets } from '../modca/structu
 import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor, specifiedColor, encryptionOf, encryptedItems } from '../render/page-renderer.js';
 import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
-import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT, OID_SVG, OID_TIFF_SUBSET } from './object-types.js';
+import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT, OID_SVG, OID_TIFF_SUBSET, OID_DIB_WINDOWS, OID_DIB_OS2, OID_PCX } from './object-types.js';
+import { isDib, isPcx, readDib, readPcx, rasterHeader } from './raster-formats.js';
 import { svgText, svgSize } from './svg.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
@@ -32,11 +33,13 @@ const OBJECT_TYPES = { 0x92: 'objectContainer', 0xfb: 'image', 0xbb: 'graphics',
  * Recognizes the format of container data.
  * @param {Uint8Array} d Data.
  * @param {string|null} oid Object type identifier.
- * @returns {'pdf'|'jpeg'|'png'|'gif'|'tiff'|'jpeg2000'|'svg'|'truetype'|'other'} Format.
+ * @returns {'pdf'|'jpeg'|'png'|'gif'|'tiff'|'jpeg2000'|'svg'|'dib'|'pcx'|'truetype'|'other'} Format.
  */
 export function containerFormat(d, oid = null) {
   if (isFontOid(oid)) return 'truetype';
   if (oid === OID_SVG) return 'svg'; // also gzip-compressed (SVGZ)
+  if ((oid === OID_DIB_WINDOWS || oid === OID_DIB_OS2) && isDib(d)) return 'dib';
+  if (oid === OID_PCX && isPcx(d)) return 'pcx';
   const head = String.fromCharCode(...d.subarray(0, 8));
   if (head.startsWith('%PDF')) return 'pdf';
   if (d[0] === 0xff && d[1] === 0xd8) return 'jpeg';
@@ -44,6 +47,9 @@ export function containerFormat(d, oid = null) {
   if (head.startsWith('GIF8')) return 'gif';
   if (head.startsWith('II*\x00') || head.startsWith('MM\x00*')) return 'tiff';
   if (isJpeg2000(d)) return 'jpeg2000';
+  // Without their OID only by an unmistakable start: "BM" for a DIB with file header, PCX header.
+  if (d[0] === 0x42 && d[1] === 0x4d && isDib(d)) return 'dib';
+  if (isPcx(d)) return 'pcx';
   if (/^(\ufeff|\xef\xbb\xbf)?\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg|<svg[\s>])/i.test(String.fromCharCode(...d.subarray(0, 256)))) return 'svg';
   return 'other';
 }
@@ -70,6 +76,10 @@ export async function readContainer(file, row) {
  * @returns {{width: number, height: number, xRes: number, yRes: number}|null} Size, or null.
  */
 export function imageHeader(d, format) {
+  if (format === 'dib' || format === 'pcx') {
+    const h = rasterHeader(d, format);
+    return h ? { width: h.width, height: h.height, xRes: h.xRes ?? 96, yRes: h.yRes ?? 96 } : null;
+  }
   if (format === 'png') {
     let xRes = 96;
     let yRes = 96;
@@ -169,19 +179,22 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
     const transparent = c.oid === OID_PDF_TRANSPARENT || c.oid === OID_PDF_MULTIPAGE_TRANSPARENT;
     return [{ type: 'pdf', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, pageNumber: pdfPage, ...(transparent ? { transparent } : {}), ...base }];
   }
-  if (c.format === 'jpeg' || c.format === 'png' || c.format === 'gif' || c.format === 'tiff') {
+  if (c.format === 'jpeg' || c.format === 'png' || c.format === 'gif' || c.format === 'tiff' || c.format === 'dib' || c.format === 'pcx') {
     // Multi-page TIFF: the Object Offset triplet X'5A' on the IOB selects the image (as for PDF).
     // Only the AFPC TIFF Subset uses an alpha sample as transparency (MO:DCA registry; "TIFF" and
     // "TIFF without Transparency" do not).
-    const hdr = c.format === 'tiff' ? readTiff(c.bytes, pdfPage, { alpha: c.oid === OID_TIFF_SUBSET }) : imageHeader(c.bytes, c.format);
+    const hdr = c.format === 'tiff' ? readTiff(c.bytes, pdfPage, { alpha: c.oid === OID_TIFF_SUBSET })
+      : c.format === 'dib' ? readDib(c.bytes) : c.format === 'pcx' ? readPcx(c.bytes) : imageHeader(c.bytes, c.format);
     if (!hdr || !hdr.width) return unsupported(`${c.format.toUpperCase()} image could not be read`);
     if (hdr.error && !hdr.bilevel && !hdr.rgba && !hdr.tiles) return unsupported(hdr.error);
     // Image resolution: the Image Resolution triplet X'9A' on the IOB, else on the container's
     // CDD; else TIFF's own tags; JPEG, PNG and GIF resolutions inside the object are unreliable or
     // ignored (MO:DCA registry, AFPC JPEG Subset "Other Issues"): the device resolution is used.
     const given = resolution ?? await containerResolution(file, row);
-    const xRes = given?.x ?? (c.format === 'tiff' ? hdr.xRes : deviceResolution(r));
-    const yRes = given?.y ?? (c.format === 'tiff' ? hdr.yRes : deviceResolution(r));
+    // TIFF, DIB and PCX carry their own resolution (DIB in pels per meter, PCX in dpi), if given.
+    const own = c.format === 'tiff' || c.format === 'dib' || c.format === 'pcx';
+    const xRes = given?.x ?? (own && hdr.xRes ? hdr.xRes : deviceResolution(r));
+    const yRes = given?.y ?? (own && hdr.yRes ? hdr.yRes : deviceResolution(r));
     const place = placeInArea(area, hdr.width * 1440 / (xRes || 96), hdr.height * 1440 / (yRes || 96));
     // Default color (IOB X'4E', else the CDD's): bilevel images draw their points in it,
     // grayscale images are "grayscaled" in it (MO:DCA IOB, CDD); other images ignore it.
@@ -337,6 +350,10 @@ export async function containerPixels(file, row, page = 1) {
   if (c.format === 'svg') {
     const text = await svgText(c.bytes);
     return { encodedBytes: new TextEncoder().encode(text ?? ''), mimeType: 'image/svg+xml' };
+  }
+  if (c.format === 'dib' || c.format === 'pcx') {
+    const t = c.format === 'dib' ? readDib(c.bytes) : readPcx(c.bytes);
+    return { width: t.width, height: t.height, bilevel: t.bilevel, rgba: t.rgba };
   }
   return { encodedBytes: c.bytes, mimeType: `image/${c.format}` };
 }

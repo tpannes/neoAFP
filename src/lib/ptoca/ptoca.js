@@ -70,8 +70,9 @@ export const NAMED_COLORS = Object.freeze({
  * @property {number} bDeg Baseline direction in degrees.
  * @property {number} lid Local font id.
  * @property {string} color RGB color.
- * @property {{id: string|number, unicode: string, code: number, di: number}[]} glyphs Glyphs with
- *   their code points (one or two bytes) and inline offsets.
+ * @property {{id: string|number, unicode: string, code: number, di: number, at: number|null}[]} glyphs
+ *   Glyphs with their code points (one or two bytes), inline offsets and byte positions in the
+ *   part's data (null when not taken from it).
  * @property {{name: string|null}} [glyphRun] Set for a GLC chain (type 'glyphRun'): the glyphs are
  *   glyph IDs of the current TrueType/OpenType font (or the linked font `name`), with `db`
  *   baseline offsets; `text` holds the code points of the chain's UCT.
@@ -226,11 +227,18 @@ export function runPtoca(parts, ctx) {
     const f = font();
     const seg = { type: 'text', i: st.i, b: st.b + st.tbm, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec, part, glyphs: [] };
     if (st.suppressing !== null) ovsClose();
-    for (const { code } of f.split(bytes)) {
+    // Where the characters lie in the part's data (for AFP Tagging byte ranges); null for text
+    // that is not in the data as such (repeated strings, alternate text of encrypted data).
+    const inPart = partData && bytes.buffer === partData.buffer && bytes.byteOffset >= partData.byteOffset
+      && bytes.byteOffset + bytes.length <= partData.byteOffset + partData.length;
+    let at = inPart ? bytes.byteOffset - partData.byteOffset : null;
+    for (const { code, length } of f.split(bytes)) {
       const g = f.glyph(code);
+      const from = at;
+      if (at !== null) at += length ?? 1;
       // Code page flags (FOCA): a No Presentation character is not drawn, a No Increment
       // character does not move the position (and gets no intercharacter adjustment).
-      if (!g.noPresentation) seg.glyphs.push({ id: g.id, unicode: g.unicode, code, di: st.i - seg.i });
+      if (!g.noPresentation) seg.glyphs.push({ id: g.id, unicode: g.unicode, code, di: st.i - seg.i, at: from });
       if (g.noIncrement) continue;
       // Overstrike: spaces end the area when the bypass flags say so, other characters open one.
       const bypassed = st.ovs && st.ovs.bypass.space && (g.variableSpace || g.unicode === ' ');
@@ -324,7 +332,8 @@ export function runPtoca(parts, ctx) {
         const nameBytes = d.subarray(8 + oidLen, 8 + oidLen + (d[3] ?? 0));
         let name = '';
         for (let x = 0; x + 1 < nameBytes.length; x += 2) name += String.fromCharCode((nameBytes[x] << 8) | nameBytes[x + 1]);
-        glc = { advance: s(d, 0, 2) * k, start: st.i, b: st.b + st.tbm, name: name || null, glyphs: [], last: [], text: null };
+        glc = { advance: s(d, 0, 2) * k, start: st.i, b: st.b + st.tbm, name: name || null, glyphs: [], last: [], text: null,
+          at: partData && d.buffer === partData.buffer ? d.byteOffset - partData.byteOffset - 2 : null };
         break;
       }
       case 0x8a: // GIR: glyph IDs of a grouping
@@ -345,6 +354,8 @@ export function runPtoca(parts, ctx) {
   };
   /** Open Glyph Layout Control chain: the advance applied when the chain ends (PTOCA "GLC"). */
   let glc = null;
+  /** Data of the part being read (text byte positions are counted in it). */
+  let partData = null;
   /** Alternate text for encrypted data (PTOCA "SEA"; modal, not an initial text condition). */
   let sea = null;
   /** Whether encrypted text (ENC) was met. */
@@ -354,6 +365,7 @@ export function runPtoca(parts, ctx) {
 
   for (const [n, data] of parts.entries()) {
     part = n;
+    partData = data;
     let pos = 0;
     let chained = false;
     let textStart = 0;
@@ -396,7 +408,7 @@ export function runPtoca(parts, ctx) {
           const f = font();
           const unicode = glc.text ? f.split(glc.text).map(({ code }) => f.glyph(code).unicode).join('') : null;
           segments.push({ type: 'glyphRun', i: glc.start, b: glc.b, iDeg: st.iDeg, bDeg: st.bDeg, lid: st.lid, color: st.color, colorSpec: st.colorSpec,
-            part, glyphs: glc.glyphs.map((g) => ({ id: g.id, di: g.di, db: g.db, unicode: '', code: g.id })), glyphRun: { name: glc.name }, text: unicode });
+            part, glyphs: glc.glyphs.map((g) => ({ id: g.id, di: g.di, db: g.db, unicode: '', code: g.id, at: glc.at })), glyphRun: { name: glc.name }, text: unicode });
         }
         if (glc.advance) moveInline(st.i + glc.advance, 'rmi');
         glc = null;

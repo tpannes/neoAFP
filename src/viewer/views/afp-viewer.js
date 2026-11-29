@@ -94,6 +94,8 @@ export class AfpViewer extends HTMLElement {
       this.setMode('pages');
       await this.pages.goTo(e.detail.page, e.detail.highlight);
     });
+    // AFP Tagging (T400): a structure node or tag in the XMP details marks its content on its page.
+    this.addEventListener('showtagging', (e) => this.#showTagging(e.detail.fileId, e.detail.targets));
     this.tle.addEventListener('tlecodepagechange', () => this.structure.rebuild());
     this.nop.addEventListener('nopcodepagechange', () => this.structure.rebuild());
     this.structure.addEventListener('codepagechange', () => {
@@ -319,6 +321,21 @@ export class AfpViewer extends HTMLElement {
       t('docs.option', { name: d.path, documents: d.documentCount, pages: d.pageCount }), d.id, false, d.id === this.doc?.id,
     )));
     this.#update();
+  }
+
+  /**
+   * Shows the content of AFP Tagging targets: their page, with the tagged fields and characters marked.
+   * @param {string} fileId Document file id.
+   * @param {object[]} targets Resolved AFPTag targets.
+   * @returns {Promise<void>} Resolves when shown.
+   */
+  async #showTagging(fileId, targets) {
+    const mark = await this.client.call('getTaggingHighlight', fileId, targets);
+    if (!mark) return;
+    const runs = new Map();
+    for (const [item, from, to] of mark.runs) runs.set(item, [...(runs.get(item) ?? []), [from, to, 'mark']]);
+    this.setMode('pages');
+    await this.pages.goTo(mark.pageNumber, mark.rows.length ? new Set(mark.rows) : null, runs.size ? runs : null);
   }
 
   /**

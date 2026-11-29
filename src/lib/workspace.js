@@ -1229,6 +1229,42 @@ export class Workspace {
   }
 
   /**
+   * Where AFP Tagging targets lie on their page (T400): the fields of BeginIndex/EndIndex ranges,
+   * and the characters of IndexElement/Offset byte ranges in PTX fields (by glyph run and
+   * character), for the page view to mark. Targets on other pages than the first one's are left out.
+   * @param {string} fileId Document file id.
+   * @param {object[]} targets Resolved AFPTag targets (`target` of the tagging model's tags).
+   * @returns {Promise<{pageNumber: number, rows: number[], runs: [number, number, number][]}|null>}
+   *   Page, field rows to mark, and [item index, first character, end] ranges; null without a page.
+   */
+  async getTaggingHighlight(fileId, targets) {
+    const usable = targets.filter((t) => t && t.pageNumber);
+    if (!usable.length) return null;
+    const pageNumber = usable[0].pageNumber;
+    const onPage = usable.filter((t) => t.pageNumber === pageNumber);
+    const rows = [];
+    const runs = [];
+    const bytes = onPage.filter((t) => t.row !== undefined);
+    for (const t of onPage) if (t.fromRow !== undefined) for (let r = t.fromRow; r <= t.toRow; r++) rows.push(r);
+    if (bytes.length) {
+      const { items } = await this.getRenderModel(fileId, pageNumber);
+      for (const t of bytes) {
+        let found = false;
+        items.forEach((item, i) => {
+          if (item.type !== 'glyphRun' || item.textField !== t.row || !item.at) return;
+          let first = -1;
+          let last = -1;
+          item.at.forEach((at, c) => { if (at >= t.start && at < t.end) { if (first < 0) first = c; last = c; } });
+          if (first >= 0) { runs.push([i, first, last + 1]); found = true; }
+        });
+        // No characters found (e.g. the range holds only controls): mark the whole field.
+        if (!found) rows.push(t.row);
+      }
+    }
+    return { pageNumber, rows, runs };
+  }
+
+  /**
    * Lists the XMP metadata of a file (FR-038: the Details panel's File tab).
    * @param {string} fileId File id.
    * @returns {Promise<object[]>} Data-model XmpPacket objects.

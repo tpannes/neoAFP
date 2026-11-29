@@ -26,7 +26,8 @@ function font(vertical, ch = 65, width = 600) {
   const sub = [...be(2, 4), ...be(2, 32), ...be(2, 0), ...be(2, 4), ...be(2, 4), ...be(2, 1), ...be(2, 0),
     ...be(2, ch), ...be(2, 0xffff), ...be(2, 0), ...be(2, ch), ...be(2, 0xffff), ...be(2, (1 - ch) & 0xffff), ...be(2, 1), ...be(2, 0), ...be(2, 0)];
   const cmap = [...be(2, 0), ...be(2, 1), ...be(2, 3), ...be(2, 1), ...be(4, 12), ...sub];
-  const tables = [['cmap', cmap], ['head', head], ['hhea', hhea(2)], ['hmtx', hmtx]];
+  // Two empty TrueType glyphs (glyf, loca, maxp), enough for the outline reader of glyph runs.
+  const tables = [['cmap', cmap], ['glyf', [0, 0]], ['head', head], ['hhea', hhea(2)], ['hmtx', hmtx], ['loca', [0, 0, 0, 0, 0, 0]], ['maxp', [...be(4, 0x5000), ...be(2, 2)]]];
   if (vertical) tables.push(['vhea', hhea(2)], ['vmtx', [...be(2, 1000), ...be(2, 0), ...be(2, 800), ...be(2, 0)]]);
   const out = [...be(4, 0x10000), ...be(2, tables.length), ...Array(6).fill(0)];
   let at = 12 + 16 * tables.length;
@@ -89,4 +90,14 @@ test('font linking: the BRS links fonts to their base; missing characters come f
   assert.deepEqual([handle.glyph(0x41).advance, handle.glyph(0x42).advance], [600, 900]);
   assert.deepEqual(handle.descriptor.linked, ['l:1']);
   assert.ok(missing.includes('GONE'));
+});
+
+test('glyph runs with a character rotation get the escapements and the font metrics (T395)', async () => {
+  const manager = new FontManager({
+    catalog: { lookup: async () => ({ id: 'f:-1', fileId: 'f', beginRow: -1, fontIndex: 0 }) }, getFile: () => ({ byteSource: { read: async () => font(false) }, size: 1 }),
+    resourceCache: new Map(), handles: new Map(), documentFileId: 'doc', resolution: null, report: () => {},
+  });
+  const tt = await manager.resolve({ dataObject: { name: 'TEST', height: 1000 }, rotation: 270 });
+  const gf = await manager.glyphFont(tt, null);
+  assert.deepEqual([gf.descriptor.charRotation, gf.descriptor.ascender, gf.descriptor.descender, gf.widthOf(1), gf.charOf(1)], [270, 800, -200, 600, 'A']);
 });

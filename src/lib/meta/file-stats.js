@@ -46,7 +46,7 @@ const FORMATS = [
 ];
 
 /** Image formats in object containers whose color model can be read. */
-const IMAGE_FORMATS = new Set(['jpeg', 'png', 'gif', 'tiff']);
+const IMAGE_FORMATS = new Set(['jpeg', 'png', 'gif', 'tiff', 'dib', 'pcx']);
 
 /** Color spaces of extended colors (SEC, GSPCOL, Color Specification). */
 const SPACES = { 0x01: 'rgb', 0x04: 'cmyk', 0x06: 'highlight', 0x08: 'cielab', 0x40: 'oca' };

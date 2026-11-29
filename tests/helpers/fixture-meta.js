@@ -143,14 +143,14 @@ export function iccProfile(o) {
 /**
  * Builds a Metadata Object (MOCA) with XMP data.
  * @param {string} xml XMP packet.
- * @param {{name?: string, compression?: 'NONE'|'GZIP', data?: Uint8Array}} [o] MO name,
- *   compression label, and data bytes (default: the UTF-8 XML).
+ * @param {{name?: string, compression?: 'NONE'|'GZIP', data?: Uint8Array, format?: string}} [o] MO
+ *   name, compression label, data bytes (default: the UTF-8 XML) and format (default XMP).
  * @returns {Uint8Array} MO bytes.
  */
 export function metadataObject(xml, o = {}) {
   const name = utf16be(o.name ?? '');
   const data = o.data ?? new Uint8Array(Buffer.from(xml, 'utf8'));
-  const header = bytes(utf16be('DES'), at('XMP', 4), at(o.compression ?? 'NONE', 10), new Uint8Array(8), uint(name.length, 2), name);
+  const header = bytes(utf16be('DES'), at(o.format ?? 'XMP', 4), at(o.compression ?? 'NONE', 10), new Uint8Array(8), uint(name.length, 2), name);
   return bytes(uint(4 + 2 + header.length + data.length, 4), uint(2 + header.length, 2), header, data);
 }
 

@@ -12,6 +12,7 @@
  */
 
 import { selfDefiningFields } from '../ioca/ioca.js';
+import { rasterHeader } from '../objcontainer/raster-formats.js';
 
 /** IDE Structure color space codes (IOCA Reference) → color model. */
 const IDE_FORMATS = { 0x01: 'rgb', 0x02: 'rgb', 0x04: 'cmyk', 0x12: 'rgb' };
@@ -39,7 +40,7 @@ export function iocaColorModel(segment) {
 /**
  * Color model of an image file in an object container.
  * @param {Uint8Array} d File bytes.
- * @param {string} format 'jpeg', 'png', 'gif' or 'tiff' (others give null).
+ * @param {string} format 'jpeg', 'png', 'gif', 'tiff', 'dib' or 'pcx' (others give null).
  * @returns {'rgb'|'cmyk'|null} Color model.
  */
 export function imageColorModel(d, format) {
@@ -47,6 +48,7 @@ export function imageColorModel(d, format) {
   if (format === 'png') return d.length > 25 && [2, 3, 6].includes(d[25]) ? 'rgb' : null;
   if (format === 'jpeg') return jpegColorModel(d);
   if (format === 'tiff') return tiffColorModel(d);
+  if (format === 'dib' || format === 'pcx') return rasterHeader(d, format) && !rasterHeader(d, format).bilevel ? 'rgb' : null;
   return null;
 }
 
@@ -114,7 +116,7 @@ function tiffPhotometric(d) {
  * 'rgb' (also YCbCr and palettes: decoded to RGB without color management), 'cmyk', 'lab' or
  * 'gray', or null when unknown.
  * @param {Uint8Array} d File bytes.
- * @param {string} format 'jpeg', 'png', 'gif' or 'tiff'.
+ * @param {string} format 'jpeg', 'png', 'gif', 'tiff', 'dib' or 'pcx'.
  * @returns {'rgb'|'cmyk'|'lab'|'gray'|null} Color space.
  */
 export function imagePixelSpace(d, format) {
@@ -122,6 +124,7 @@ export function imagePixelSpace(d, format) {
   if (format === 'png') return d.length <= 25 ? null : [2, 3, 6].includes(d[25]) ? 'rgb' : [0, 4].includes(d[25]) ? 'gray' : null;
   if (format === 'jpeg') return { 1: 'gray', 3: 'rgb', 4: 'cmyk' }[jpegComponents(d)] ?? null;
   if (format === 'tiff') return { 0: 'gray', 1: 'gray', 2: 'rgb', 3: 'rgb', 5: 'cmyk', 6: 'rgb', 8: 'lab' }[tiffPhotometric(d)] ?? null;
+  if (format === 'dib' || format === 'pcx') return rasterHeader(d, format) && !rasterHeader(d, format).bilevel ? 'rgb' : null;
   return null;
 }
 

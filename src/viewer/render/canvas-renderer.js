@@ -78,6 +78,25 @@ export function registerItemRenderer(type, draw) {
 /**
  * Draws render models onto canvases.
  */
+/**
+ * Where a turned character's origin goes, in its own (turned) frame, so that at 90° and 270° its
+ * em box follows the position along the inline direction and it is centered on the baseline
+ * (MO:DCA "Simulating Vertical Metrics"), and at 180° it stands on its head.
+ * @param {{size: number, charRotation: number, ascender?: number, descender?: number}} font Font
+ *   descriptor (em size and metrics in page units).
+ * @param {number} e Horizontal escapement of the character (page units).
+ * @returns {[number, number]} Offset of the character origin.
+ */
+function rotatedOrigin(font, e) {
+  const em = font.size;
+  const asc = font.ascender ?? em * 0.8;
+  const desc = font.descender ?? -em * 0.2;
+  const top = (em - (asc - desc)) / 2 + asc; // top of the em box above the baseline
+  if (font.charRotation === 270) return [-e / 2, top];
+  if (font.charRotation === 90) return [-e / 2, top - em];
+  return [-e, 0];
+}
+
 export class CanvasRenderer {
   /**
    * Creates a renderer.
@@ -228,6 +247,12 @@ export class CanvasRenderer {
         const k = font.size / o.unitsPerEm;
         ctx.save();
         ctx.translate(run.dx[i], run.dy?.[i] ?? 0); // dy: baseline offsets of glyph runs (PTOCA GOR)
+        if (font.glyphIds && font.charRotation) {
+          // Glyph runs with a character rotation: turned and placed like rotated TrueType text.
+          const [ox, oy] = rotatedOrigin(font, run.widths?.[i] ?? font.size / 2);
+          ctx.rotate((font.charRotation * Math.PI) / 180);
+          ctx.translate(ox, oy);
+        }
         ctx.scale(k * (font.stretch ?? 1), -k); // stretch: anamorphic outline font (MCF X'5D')
         ctx.fill(o.path);
         ctx.restore();
@@ -263,20 +288,13 @@ export class CanvasRenderer {
    * @returns {void}
    */
   #rotatedChars(ctx, run, chars, font) {
-    const em = font.size;
-    const asc = font.ascender ?? em * 0.8;
-    const desc = font.descender ?? -em * 0.2;
-    const top = (em - (asc - desc)) / 2 + asc; // top of the em box above the baseline
-    const r = font.charRotation;
     chars.forEach((ch, i) => {
       if (!ch || ch === ' ') return;
-      const e = run.widths?.[i] ?? em / 2;
+      const [ox, oy] = rotatedOrigin(font, run.widths?.[i] ?? font.size / 2);
       ctx.save();
       ctx.translate(run.dx[i], 0);
-      ctx.rotate((r * Math.PI) / 180);
-      if (r === 270) ctx.fillText(ch, -e / 2, top);
-      else if (r === 90) ctx.fillText(ch, -e / 2, top - em);
-      else ctx.fillText(ch, -e, 0);
+      ctx.rotate((font.charRotation * Math.PI) / 180);
+      ctx.fillText(ch, ox, oy);
       ctx.restore();
     });
   }
@@ -546,8 +564,9 @@ export class CanvasRenderer {
    */
   #highlight(ctx, item, range = null) {
     ctx.save();
-    // Search hits yellow, the current one orange; marked fields blue.
-    ctx.fillStyle = range ? (range[2] === false ? 'rgba(250, 204, 21, 0.45)' : 'rgba(249, 115, 22, 0.45)') : 'rgba(37, 99, 235, 0.25)';
+    // Search hits yellow, the current one orange; marked fields and marked characters ('mark',
+    // AFP Tagging) blue.
+    ctx.fillStyle = range && range[2] !== 'mark' ? (range[2] === false ? 'rgba(250, 204, 21, 0.45)' : 'rgba(249, 115, 22, 0.45)') : 'rgba(37, 99, 235, 0.25)';
     if (item.type === 'glyphRun') {
       const size = item.font.size ?? 240;
       const [from, to] = range ?? [0, item.dx.length];
@@ -558,6 +577,18 @@ export class CanvasRenderer {
       ctx.fillRect(x0, -size, x1 - x0, size * 1.3);
     } else if (item.rect) {
       ctx.fillRect(item.rect.x, item.rect.y, item.rect.width, item.rect.height);
+    } else if (item.type === 'path' && item.commands?.length) {
+      // Vector graphics: the box around the path's points (curve control points included), widened
+      // by half the line width so thin lines get a visible mark.
+      const xs = [];
+      const ys = [];
+      for (const c of item.commands) for (let k = 1; k + 1 < c.length; k += 2) { xs.push(c[k]); ys.push(c[k + 1]); }
+      if (xs.length) {
+        const pad = Math.max(20, (item.lineWidth ?? 0) / 2);
+        const x = Math.min(...xs) - pad;
+        const y = Math.min(...ys) - pad;
+        ctx.fillRect(x, y, Math.max(...xs) + pad - x, Math.max(...ys) + pad - y);
+      }
     }
     ctx.restore();
   }

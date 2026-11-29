@@ -17,6 +17,7 @@ import { parseTriplets } from '../modca/registry/triplets.js';
 import { readContainer, containerFormat } from '../objcontainer/object-container.js';
 import { loadCodePage, decode } from '../codepages/index.js';
 import { parseXmp, readMetadataObject, decodeXmlBytes, inflate } from './xmp.js';
+import { parseTagging, resolveTagging } from './afp-tagging.js';
 import { parseIccProfile, embeddedProfile, jpegSegments, pngChunks, tiffTag } from './icc.js';
 import { parseCmr, PROCESSING_MODES, SCOPES } from './cmr.js';
 import { OID_CMR, OID_METADATA } from '../objcontainer/object-types.js';
@@ -170,6 +171,16 @@ async function containerXmp(file, c, report) {
       const mo = await readMetadataObject((await readContainer(file, c.row)).bytes);
       const parsed = mo.format === 'XMP' ? parseXmp(mo.rawText, (d) => fail(d.params.reason)) : { rawText: mo.rawText, properties: [] };
       entry = { ...owner, name: mo.name, source: 'metadataObject', format: mo.format, compression: mo.compression, ...parsed };
+      if (mo.format === 'AFPT') {
+        // AFP Tagging (AFPC-0018): the logical structure with its pointers resolved to the pages.
+        try {
+          const tagging = parseTagging(mo.rawText);
+          await resolveTagging(file, c.row, tagging, (r) => enclosingPage(file, r)?.pageNumber ?? null);
+          entry.tagging = { ...tagging, fileId: file.id };
+        } catch (e) {
+          fail(`AFP tagging: ${e.message}`);
+        }
+      }
     } catch (e) {
       fail(`metadata object: ${e.message}`);
       entry = { ...owner, name: c.name, source: 'metadataObject', format: null, compression: null, rawText: '', properties: [] };

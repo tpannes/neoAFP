@@ -379,9 +379,14 @@ export class FontManager {
           if (!chars) { chars = new Map(); for (const [cp, g] of source.metrics.cmap) if (!chars.has(g)) chars.set(g, String.fromCodePoint(cp)); }
           return chars.get(gid) ?? '';
         };
+        const rotation = handle.descriptor.charRotation ?? 0;
+        const scale = handle.em / source.metrics.unitsPerEm;
         return this.#register({
           kind: 'outline', reader, charOf,
-          descriptor: { kind: 'outline', size: handle.em, charRotation: handle.descriptor.charRotation ?? 0, name: source.name, glyphIds: true },
+          // Horizontal escapement of a glyph (page units), to center rotated glyphs on the baseline.
+          widthOf: (gid) => source.metrics.advance(gid) * scale,
+          descriptor: { kind: 'outline', size: handle.em, charRotation: rotation, name: source.name, glyphIds: true,
+            ...(rotation ? { ascender: source.metrics.ascender * scale, descender: source.metrics.descender * scale } : {}) },
         });
       })());
     }

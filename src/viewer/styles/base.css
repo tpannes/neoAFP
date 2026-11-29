@@ -1633,8 +1633,51 @@ virtual-list .vl-row.selected .node-badge:not(.no-value) {
   font-size: 0.85em;
 }
 
+/* AFP Tagging (T400): the document structure as an indented tree. */
+.xmp-tagging summary,
 .xmp-raw summary {
   cursor: pointer;
+  color: var(--text-muted);
+}
+
+.xmp-tagging {
+  margin: 6px 0;
+}
+
+.tagging-tree {
+  margin: 4px 0 0;
+  padding-left: 14px;
+  list-style: none;
+}
+
+.xmp-tagging > .tagging-tree {
+  padding-left: 0;
+}
+
+.tagging-node {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0;
+}
+
+.tagging-type {
+  font-weight: 600;
+}
+
+.tagging-order {
+  color: var(--text-muted);
+  font-size: 0.85em;
+  cursor: help;
+}
+
+.tagging-fact {
+  padding: 0 0 2px 8px;
+  overflow-wrap: anywhere;
+}
+
+.tagging-label {
   color: var(--text-muted);
 }
 

@@ -411,7 +411,9 @@ async function renderText(r, file, row, env, origin) {
         extent: { inline: lastDi + (font.descriptor.size ?? 240) * 0.6, ascent: lineHeight * 0.7, descent: lineHeight * 0.2 },
         ids: seg.glyphs.map((g) => g.id), dx: seg.glyphs.map((g) => g.di),
         ...(seg.glyphs.some((g) => g.db) ? { dy: seg.glyphs.map((g) => g.db) } : {}),
-        chars, text: seg.text ?? chars.join(''), codes: seg.glyphs.map((g) => g.id),
+        // Character rotation: glyphs are turned and centered like rotated TrueType characters.
+        ...(gf.descriptor.charRotation ? { widths: seg.glyphs.map((g) => gf.widthOf(g.id)) } : {}),
+        chars, text: seg.text ?? chars.join(''), codes: seg.glyphs.map((g) => g.id), at: seg.glyphs.map((g) => g.at ?? -1),
         sourceField: row, textField: partRows[seg.part] ?? row, fileId: file.id,
       });
       continue;
@@ -428,6 +430,8 @@ async function renderText(r, file, row, env, origin) {
       type: 'glyphRun', x, y, rotation: seg.iDeg, color: seg.color, ...colorSpecField(seg.colorSpec), font: font.descriptor, extent,
       ids: seg.glyphs.map((g) => g.id), dx: seg.glyphs.map((g) => g.di),
       chars: seg.glyphs.map((g) => g.unicode), text: seg.glyphs.map((g) => g.unicode).join(''), codes: seg.glyphs.map((g) => g.code),
+      // Byte position of each character in its PTX field's data (−1: not from it), for AFP Tagging.
+      at: seg.glyphs.map((g) => g.at ?? -1),
       // Rotated TrueType characters: their horizontal escapement, to center them on the baseline.
       ...(font.kind === 'truetype' && font.descriptor.charRotation ? { widths: seg.glyphs.map((g) => font.glyph(g.code)?.width ?? font.glyph(g.code)?.advance ?? 0) } : {}),
       sourceField: row, textField: partRows[seg.part] ?? row, fileId: file.id,

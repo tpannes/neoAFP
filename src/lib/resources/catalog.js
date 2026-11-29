@@ -75,7 +75,7 @@ const IID = 0xd3a67b;
 const IOC = 0xd3a77b;
 const OBJECT_BEGINS = new Set([0xd3a8fb, 0xd3a8bb, 0xd3a8eb, 0xd3a892, 0xd3a87b, 0xd3a89b]);
 const PREVIEW_TYPES = new Set(['pageSegment', 'overlay', 'image', 'graphics', 'barcode', 'truetypeFont', 'codedFont', 'formDefinition']);
-const PREVIEW_FORMATS = new Set(['pdf', 'jpeg', 'png', 'gif', 'tiff', 'jpeg2000', 'svg']);
+const PREVIEW_FORMATS = new Set(['pdf', 'jpeg', 'png', 'gif', 'tiff', 'jpeg2000', 'svg', 'dib', 'pcx']);
 const PATTERN_TECHNOLOGY = { 0x05: 'Raster', 0x1e: 'CID-keyed', 0x1f: 'Type 1' };
 /** Font type of a pattern technology. */
 const PATTERN_FONT_TYPE = { 0x05: 'raster', 0x1e: 'cid', 0x1f: 'type1' };
