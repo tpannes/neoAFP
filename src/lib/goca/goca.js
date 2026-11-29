@@ -99,8 +99,13 @@ export function splitOrders(d) {
   return out;
 }
 
-/** GOCA color index (Set Color) → RGB; 0 and X'FF07' are the default (black). */
-const GOCA_COLORS = { ...NAMED_COLORS, 0x00: '#000000', 0x07: '#ffffff', 0x08: '#000000' };
+/**
+ * Turns a GOCA Set Color (GSCOL) byte into its two-byte color value: GOCA prefixes it with X'FF'
+ * (X'07' device default, X'08' color of medium).
+ * @param {number} v Color byte.
+ * @returns {number} Standard OCA color value.
+ */
+const gscolValue = (v) => 0xff00 | v;
 
 /**
  * Reads the Graphics Data Descriptor: resolution and window.
@@ -479,8 +484,8 @@ export function runGoca(orders, ctx) {
         if (pts.length) [st.x, st.y] = pts[pts.length - 1];
         break;
       }
-      case 0x0a: st.color = GOCA_COLORS[d[0]] ?? st.color; st.colorSpec = ocaColorSpec(d[0]); break; // GSCOL
-      case 0x26: st.color = GOCA_COLORS[u(d, 0, 2)] ?? st.color; st.colorSpec = ocaColorSpec(u(d, 0, 2)); break; // GSECOL
+      case 0x0a: st.color = NAMED_COLORS[gscolValue(d[0])] ?? st.color; st.colorSpec = ocaColorSpec(gscolValue(d[0])); break; // GSCOL
+      case 0x26: st.color = NAMED_COLORS[u(d, 0, 2)] ?? st.color; st.colorSpec = ocaColorSpec(u(d, 0, 2)); break; // GSECOL
       case 0xb2: st.color = extendedColor(d) ?? st.color; st.colorSpec = extendedColorSpec(d) ?? st.colorSpec; break; // GSPCOL (process color)
       case 0x19: st.lineWidth = d[0] || 1; break; // GSLW
       case 0x11: st.lineWidth = d[0] + (d[1] ?? 0) / 256; break; // GSFLW

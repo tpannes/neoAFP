@@ -13,7 +13,7 @@ import { readCodePage } from '../foca/code-page.js';
 import { readFontCharacterSet, metricsFor, glyphBitmap } from '../foca/font-character-set.js';
 import { gcgidToUnicode, learnFromCodePage, substituteFamily } from '../foca/gcgid-unicode.js';
 import { readFontMetrics } from '../foca/opentype.js';
-import { loadCodePage, decode } from '../codepages/index.js';
+import { loadCodePage, decode, codePageIdFromCcsid, isSingleByte } from '../codepages/index.js';
 import { collectFields, concat } from '../modca/access.js';
 
 /** Default size for substitute fonts when nothing else is known: 10 point in 1/1440 inch. */
@@ -212,7 +212,8 @@ export class FontManager {
         const m = metrics.get(gcgid) ?? fallback;
         const advance = m ? m.inc * scale : (orient.spaceInc ?? 0) * scale;
         const id = kind === 'outline' ? (fcs.nameMap.get(gcgid) ?? gcgid) : gcgid;
-        return { id, gcgid, unicode: gcgidToUnicode(gcgid) ?? '', advance, variableSpace: code === cp.variableSpace };
+        const unicode = (entry ? entry.unicode : cp.defaultUnicode) ?? gcgidToUnicode(gcgid) ?? '';
+        return { id, gcgid, unicode, advance, variableSpace: code === cp.variableSpace };
       },
     });
   }
@@ -239,8 +240,9 @@ export class FontManager {
       underscore: { position: em * 0.12, width: Math.max(1, em * 0.05) },
       split: (bytes) => splitCodes(bytes, cp?.doubleByte ? 2 : 1),
       glyph(code) {
-        const gcgid = cp?.map.get(code)?.gcgid;
-        const unicode = gcgid ? (gcgidToUnicode(gcgid) ?? '') : decode('ebcdic-500', Uint8Array.of(code));
+        const entry = cp?.map.get(code);
+        const gcgid = entry?.gcgid;
+        const unicode = entry?.unicode ?? (gcgid ? (gcgidToUnicode(gcgid) ?? '') : decode('ebcdic-500', Uint8Array.of(code)));
         return { id: unicode, gcgid: gcgid ?? null, unicode, advance: em * widthFactor, variableSpace: cp ? code === cp.variableSpace : code === 0x40 };
       },
     });
@@ -255,6 +257,7 @@ export class FontManager {
    */
   async #trueType(spec, missing) {
     const { name, height } = spec.dataObject;
+    const text = await this.#dataObjectEncoding(spec.dataObject.encoding);
     const em = height || DEFAULT_SIZE;
     const entry = await this.catalog.lookup('truetypeFont', name, { documentFileId: this.documentFileId });
     if (!entry) {
@@ -265,8 +268,8 @@ export class FontManager {
         descriptor: { kind: 'substitute', family, size: em, charRotation: spec.rotation ?? 0, name },
         baselineIncrement: em * 1.2,
         underscore: { position: em * 0.12, width: Math.max(1, em * 0.05) },
-        split: (bytes) => splitCodes(bytes, 2),
-        glyph: (code) => ({ id: code, unicode: String.fromCharCode(code), advance: em * (family === 'monospace' ? 0.6 : 0.5), variableSpace: false }),
+        split: text.split,
+        glyph: (code) => ({ id: code, unicode: text.unicode(code), advance: em * (family === 'monospace' ? 0.6 : 0.5), variableSpace: false }),
       });
     }
     const bytes = await this.#cached(entry, () => fontBytesOf(this.getFile(entry.fileId), entry));
@@ -278,13 +281,97 @@ export class FontManager {
       descriptor: { kind: 'truetype', size: em, charRotation: spec.rotation ?? 0, name, fontIndex: entry.fontIndex ?? 0 },
       baselineIncrement: (metrics.ascender - metrics.descender) * scale * 1.2,
       underscore: { position: em * 0.1, width: Math.max(1, em * 0.05) },
-      split: (b) => splitCodes(b, 2),
+      split: text.split,
       glyph(code) {
-        const glyph = metrics.cmap.get(code) ?? 0;
-        return { id: code, unicode: String.fromCharCode(code), advance: metrics.advance(glyph) * scale, variableSpace: false };
+        const unicode = text.unicode(code);
+        const glyph = metrics.cmap.get(unicode.codePointAt(0) ?? 0) ?? 0;
+        return { id: code, unicode, advance: metrics.advance(glyph) * scale, variableSpace: false };
       },
     });
   }
+  /**
+   * How the text bytes for a TrueType/OpenType font become Unicode ("Using OpenType Fonts in an AFP
+   * System", Chapter 8): a code page given on the MDR (its resource when available, else the
+   * code page table of its CPGID), UTF-8, or by default UTF-16BE (surrogate pairs joined).
+   * @param {{cpgid: number|null, codePageName: string|null, utf8: boolean}|null} enc Encoding.
+   * @returns {Promise<{split: (bytes: Uint8Array) => {code: number, length: number}[],
+   *   unicode: (code: number) => string}>} Splitter and code → text.
+   */
+  async #dataObjectEncoding(enc) {
+    if (enc?.cpgid || enc?.codePageName) {
+      const cp = !enc.cpgid && enc.codePageName ? await this.#load('codePage', enc.codePageName, readCodePage) : null;
+      if (cp) {
+        await learnFromCodePage(cp);
+        return {
+          split: (b) => splitCodes(b, cp.doubleByte ? 2 : 1),
+          unicode: (code) => { const e = cp.map.get(code); return e?.unicode ?? (e ? gcgidToUnicode(e.gcgid) : cp.defaultUnicode) ?? ''; },
+        };
+      }
+      const id = codePageIdFromCcsid(enc.cpgid || cpgidFromName(enc.codePageName));
+      if (id) {
+        await loadCodePage(id);
+        const width = isSingleByte(id) ? 1 : 2;
+        return {
+          split: (b) => splitCodes(b, width),
+          unicode: (code) => decode(id, width === 1 ? Uint8Array.of(code) : Uint8Array.of(code >> 8, code & 0xff)),
+        };
+      }
+    }
+    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code) };
+    return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code) };
+  }
+}
+
+/**
+ * CPGID of an IBM code page name (Font Summary for AFP Font Collection, "IBM Code Page Naming
+ * Conventions": T1 + 00, V1 or B0 + four-digit CPGID; T1H0 + CPGID for the single-byte code pages
+ * of double-byte fonts).
+ * @param {string|null} name Code page name, e.g. "T1V10273".
+ * @returns {number|null} CPGID, or null if the name does not follow the convention.
+ */
+export function cpgidFromName(name) {
+  const m = /^T1(?:00|V1|B0|H0)(\d{4})$/i.exec((name ?? '').trim());
+  return m ? Number(m[1]) : null;
+}
+
+/**
+ * Splits UTF-8 text into Unicode scalar values (invalid bytes become U+FFFD).
+ * @param {Uint8Array} bytes Text bytes.
+ * @returns {{code: number, length: number}[]} Code points with their byte lengths.
+ */
+export function splitUtf8(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length;) {
+    const b = bytes[i];
+    const n = b < 0x80 ? 1 : b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 0;
+    if (!n || i + n > bytes.length) { out.push({ code: 0xfffd, length: 1 }); i++; continue; }
+    let code = n === 1 ? b : b & (0xff >> (n + 1));
+    for (let k = 1; k < n; k++) code = (code << 6) | (bytes[i + k] & 0x3f);
+    out.push({ code, length: n });
+    i += n;
+  }
+  return out;
+}
+
+/**
+ * Splits UTF-16BE text into code points, joining surrogate pairs.
+ * @param {Uint8Array} bytes Text bytes.
+ * @returns {{code: number, length: number}[]} Code points with their byte lengths.
+ */
+export function splitUtf16(bytes) {
+  const out = [];
+  for (let i = 0; i + 1 < bytes.length;) {
+    const hi = (bytes[i] << 8) | bytes[i + 1];
+    const lo = i + 3 < bytes.length ? (bytes[i + 2] << 8) | bytes[i + 3] : 0;
+    if (hi >= 0xd800 && hi <= 0xdbff && lo >= 0xdc00 && lo <= 0xdfff) {
+      out.push({ code: 0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00), length: 4 });
+      i += 4;
+    } else {
+      out.push({ code: hi, length: 2 });
+      i += 2;
+    }
+  }
+  return out;
 }
 
 /**

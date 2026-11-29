@@ -28,7 +28,7 @@ const NOP = 0xd3eeee;
 /** Object kinds by the short name of the Begin field. */
 const BEGIN_KINDS = {
   BPF: 'printFile', BDT: 'document', BNG: 'pageGroup', BPG: 'page', BAG: 'environmentGroup',
-  BOG: 'objectEnvironmentGroup', BDG: 'documentEnvironmentGroup', BDI: 'documentIndex',
+  BOG: 'objectEnvironmentGroup', BDG: 'documentEnvironmentGroup', BSG: 'resourceEnvironmentGroup', BDI: 'documentIndex',
   BRG: 'resourceGroup', BRS: 'resource', BPS: 'pageSegment', BMO: 'overlay', BPT: 'text',
   BIM: 'image', BII: 'imImage', BGR: 'graphics', BBC: 'barcode', BOC: 'objectContainer',
   BFM: 'formDefinition', BMM: 'mediumMap', BPM: 'pageMap', BDM: 'dataMap', BFN: 'fontCharacterSet',

@@ -76,8 +76,14 @@ export function readCommonTriplets(d) {
       case 0x26: out.charRotation = orientation(u(body, 0, 2)); break;
       case 0x4b: out.units = { xBase: body[0], yBase: body[1], xUnits: u(body, 2, 2), yUnits: u(body, 4, 2) }; break;
       case 0x4c: out.areaSize = { width: u(body, 1, 3), height: u(body, 4, 3) }; break;
-      case 0x50: out.userDataEncoding = u(body, 2, 2); break;
+      case 0x20: out.fontCpgid = u(body, 2, 2); break; // Font CGCSGID: GCSGID (2), CPGID (2)
+      case 0x50: out.userDataEncoding = u(body, 2, 2); break; // ESidUD (bytes 4–5 of the triplet)
       case 0x5d: out.horizontalScale = u(body, 0, 2); break;
+      case 0x9a: { // Image Resolution: reserved (2), XBase, YBase, XResol, YResol (per 10 in / 10 cm)
+        const dpi = (base, v) => (base === 1 ? (v / 10) * 2.54 : v / 10);
+        if (u(body, 4, 2) && u(body, 6, 2)) out.imageResolution = { x: dpi(body[2], u(body, 4, 2)), y: dpi(body[3], u(body, 6, 2)) };
+        break;
+      }
       case 0x8b: out.dataObjectFont = { technology: body[1], height: u(body, 2, 2), width: u(body, 4, 2),
         rotation: orientation(u(body, 6, 2)), encodingEnv: u(body, 8, 2), encodingId: u(body, 10, 2) }; break;
       default: break;
@@ -105,15 +111,35 @@ export function decodeMCF1(d) {
   const rgLen = d[0] || 28;
   const out = [];
   for (let pos = 4; pos + 28 <= d.length; pos += rgLen) {
+    const codedFont = ebcdicName(d, pos + 4);
+    const characterSet = ebcdicName(d, pos + 20);
     out.push({
       localId: d[pos],
-      codedFont: ebcdicName(d, pos + 4),
+      codedFont,
       codePage: ebcdicName(d, pos + 12),
-      characterSet: ebcdicName(d, pos + 20),
-      rotation: rgLen >= 30 ? orientation(u(d, pos + 28, 2)) : 0,
+      characterSet,
+      rotation: rgLen >= 30 ? orientation(u(d, pos + 28, 2)) : rotationFromName(codedFont) ?? rotationFromName(characterSet) ?? 0,
     });
   }
   return out;
+}
+
+/**
+ * Character rotation derived from a font name, as most AFP products do when MCF format 1 gives
+ * none (MO:DCA "Map Coded Font (MCF-1) Format 1", CharRot): for names starting with "X" (coded
+ * font) or "C" (character set) the second character gives 0–4 → 0°, 5–8 → 90°, 9–C → 180°,
+ * D–G → 270°.
+ * @param {string} name Coded font or character set name.
+ * @returns {number|null} Rotation in degrees, or null if the name does not follow the convention.
+ */
+export function rotationFromName(name) {
+  if (!name || !/^[XC]/.test(name)) return null;
+  const c = name[1];
+  if (/[0-4]/.test(c)) return 0;
+  if (/[5-8]/.test(c)) return 90;
+  if (/[9A-C]/.test(c)) return 180;
+  if (/[D-G]/.test(c)) return 270;
+  return null;
 }
 
 /**
@@ -159,6 +185,10 @@ export function decodeMDR(d) {
       localId: t.names[FQN.DATA_OBJECT_INTERNAL] ?? t.localId ?? null,
       oid: t.oid ?? null,
       font: t.dataObjectFont ?? null,
+      // Encoding of the text drawn with a TrueType/OpenType font ("Using OpenType Fonts in an
+      // AFP System", Chapter 8): a code page by CPGID (X'20', wins) or name (FQN X'85'), UTF-8
+      // (X'50' ESidUD X'7807'), otherwise UTF-16BE.
+      encoding: { cpgid: t.fontCpgid || null, codePageName: t.names[FQN.CODE_PAGE] ?? null, utf8: t.userDataEncoding === 0x7807 },
     });
     pos += len;
   }

@@ -42,15 +42,29 @@ test('tumble duplex turns the back side upside down, normal duplex does not', ()
 });
 
 test('2-up duplex places pages at the positions with their partition numbers', () => {
-  const positions = [{ x: 0, y: 0, rotation: 0 }, { x: 8419, y: 0, rotation: 90 }];
-  const { sheets } = buildSheets(5, Array(5).fill(null), new Set(), formdef(map({ duplex: 'normal', nUp: 2, pagePositions: positions })));
+  // Explicit placement (SHside X'10', X'20', X'11', X'21') on A4 landscape: offsets are measured
+  // from the partition origin in the medium space turned clockwise (MO:DCA Figure 62).
+  const positions = [
+    { x: 0, y: 0, rotation: 0, side: 'front', partition: 1 }, { x: 100, y: 0, rotation: 0, side: 'front', partition: 2 },
+    { x: 0, y: 0, rotation: 0, side: 'back', partition: 1 }, { x: 0, y: 0, rotation: 0, side: 'back', partition: 2 },
+  ];
+  const m = map({ duplex: 'normal', nUp: 2, pagePositions: positions, mediumSize: { width: 16838, height: 11906 }, mediumOrientation: 0x01 });
+  const { sheets } = buildSheets(5, Array(5).fill(null), new Set(), formdef(m));
   assert.equal(sheets.length, 2);
-  assert.deepEqual(sheets[0].front.placements, [
-    { pageNumber: 1, x: 0, y: 0, rotation: 0, partition: 1, flags: 0, pmcId: null },
-    { pageNumber: 2, x: 8419, y: 0, rotation: 90, partition: 2, flags: 0, pmcId: null },
+  assert.deepEqual(sheets[0].front.placements.map((p) => [p.pageNumber, p.x, p.y, p.rotation, p.partition]), [
+    [1, 16838, 0, 90, 1], [2, 8419, 100, 90, 2],
   ]);
   assert.deepEqual(pagesOf(sheets[0].back), [3, 4]);
   assert.deepEqual([pagesOf(sheets[1].front), pagesOf(sheets[1].back)], [[5], []]);
+});
+
+test('N-up partitions: 4-up two by two, 3-up thirds of the longer axis, portrait turned counterclockwise', async () => {
+  const { partitionPlacement } = await import('../../src/lib/formdef/sheets.js');
+  const portrait = { mediumSize: { width: 12000, height: 18000 }, mediumOrientation: 0 };
+  const at = (n, k) => { const p = partitionPlacement(portrait, n, k, { x: 0, y: 0, rotation: 0 }); return [p.x, p.y, p.rotation]; };
+  assert.deepEqual([1, 2, 3, 4].map((k) => at(4, k)), [[0, 0, 0], [6000, 0, 0], [0, 9000, 0], [6000, 9000, 0]]);
+  // 3-up: the turned space is 18000 × 12000; its Xm axis (upwards on the sheet) is divided.
+  assert.deepEqual([1, 2, 3].map((k) => at(3, k)), [[0, 18000, 270], [0, 12000, 270], [0, 6000, 270]]);
 });
 
 test('an Invoke Medium Map starts a new sheet with the new settings', () => {

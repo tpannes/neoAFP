@@ -21,6 +21,7 @@ const TRIPLETS = [
   [0x04, 'MO', 'Mapping Option'],
   [0x10, 'OC', 'Object Classification'],
   [0x18, 'MIS', 'MO:DCA Interchange Set'],
+  [0x1d, 'TO', 'Text Orientation'], // retired, used in AFP environments
   [0x1f, 'FDS', 'Font Descriptor Specification'],
   [0x20, 'FCGCSGID', 'Font Coded Graphic Character Set Global Identifier'],
   [0x21, 'ROT', 'Resource Object Type'],
@@ -28,6 +29,7 @@ const TRIPLETS = [
   [0x24, 'RLID', 'Resource Local Identifier'],
   [0x25, 'RSN', 'Resource Section Number'],
   [0x26, 'CR', 'Character Rotation'],
+  [0x27, 'LDOPM', 'Line Data Object Position Migration'], // retired, used in AFP environments
   [0x2d, 'OBO', 'Object Byte Offset'],
   [0x36, 'AV', 'Attribute Value'],
   [0x43, 'DP', 'Descriptor Position'],
@@ -55,6 +57,7 @@ const TRIPLETS = [
   [0x70, 'PSRM', 'Presentation Space Reset Mixing'],
   [0x71, 'PSMR', 'Presentation Space Mixing Rules'],
   [0x72, 'UDTS', 'Universal Date and Time Stamp'],
+  [0x73, 'IMMI', 'IMM Insertion'], // retired, used in AFP environments
   [0x74, 'TS', 'Toner Saver'],
   [0x75, 'CF', 'Color Fidelity'],
   [0x78, 'FF', 'Font Fidelity'],
@@ -70,12 +73,18 @@ const TRIPLETS = [
   [0x8b, 'DOFD', 'Data-Object Font Descriptor'],
   [0x8c, 'LS', 'Locale Selector'],
   [0x8e, 'UP3iFO', 'UP3i Finishing Operation'],
+  [0x8f, 'MFS', 'MO:DCA Function Set'],
   [0x91, 'CMRD', 'Color Management Resource Descriptor'],
   [0x95, 'RI', 'Rendering Intent'],
   [0x96, 'CMRTF', 'CMR Tag Fidelity'],
   [0x97, 'DA', 'Device Appearance'],
   [0x9a, 'IR', 'Image Resolution'],
   [0x9c, 'OCPSS', 'Object Container Presentation Space Size'],
+  [0x9d, 'KGT', 'Keep Group Together'],
+  [0x9e, 'SN', 'Setup Name'],
+  [0xe0, 'EO', 'Encrypted Object'],
+  [0xea, 'EA', 'Encrypted Alternate'],
+  [0xff, 'TE', 'Triplet Extender'],
 ];
 
 /**
@@ -241,6 +250,14 @@ const TABLES = {
   0x96: [[2, 1, 'c', 'StpCMREx'], [4, 1, 'c', 'RepCMREx']],
   0x97: [[3, 2, 'c', 'DevApp']],
   0x9a: [[4, 1, 'c', 'XBase'], [5, 1, 'c', 'YBase'], [6, 2, 'u', 'XResol'], [8, 2, 'u', 'YResol']],
+  0x1d: [[2, 2, 'c', 'IAxis'], [4, 2, 'c', 'BAxis']],
+  0x27: [[2, 1, 'c', 'TempOrient']],
+  0x8f: [[4, 2, 'c', 'FctSetID']],
+  0x9d: [[4, 1, 'c', 'GrpFnct']],
+  0x9e: [[4, -1, 'w', 'SetupName']],
+  0xe0: [[6, 1, 'c', 'EncMthd'], [7, -1, 'x', 'EncInfo']],
+  0xea: [[4, 1, 'c', 'IndFlags'], [5, 1, 'u', 'AltTxtLen'], [6, -1, 'w', 'AltText']],
+  0xff: [[4, -1, 'x', 'DatExt']],
   0x9c: [[4, 1, 'c', 'PDFSize'], [5, 1, 'c', 'XocBase'], [6, 1, 'c', 'YocBase'], [7, 2, 'u', 'XocUnits'], [9, 2, 'u', 'YocUnits'],
     [11, 3, 'u', 'XpsSize'], [14, 3, 'u', 'YpsSize']],
 };

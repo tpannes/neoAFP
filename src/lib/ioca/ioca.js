@@ -119,8 +119,9 @@ export function parseIoca(segment) {
         else {
           image.width = size.width;
           image.height = size.height;
-          image.xRes = size.base === 0 ? size.xRes / 10 : size.xRes / 10 * 2.54;
-          image.yRes = size.base === 0 ? size.yRes / 10 : size.yRes / 10 * 2.54;
+          // UNITBASE X'02' (logical) gives only the ratio of the two resolutions: undefined (0).
+          image.xRes = size.base === 0 ? size.xRes / 10 : size.base === 1 ? size.xRes / 10 * 2.54 : 0;
+          image.yRes = size.base === 0 ? size.yRes / 10 : size.base === 1 ? size.yRes / 10 * 2.54 : 0;
         }
         break;
       }
@@ -136,7 +137,7 @@ export function parseIoca(segment) {
       case 0x8c: current = newPart(state); break;
       case 0x8d: if (current) image.parts.push(current); current = null; break;
       case 0xb5: if (current) { current.x = u(body, 0, 4); current.y = u(body, 4, 4); } break;
-      case 0xb6: if (current) { current.width = u(body, 0, 4); current.height = u(body, 4, 4); } break;
+      case 0xb6: if (current) { current.width = u(body, 0, 4); current.height = u(body, 4, 4); current.relres = body.length > 8 && body[8] === 2 ? 2 : 1; } break;
       case 0x8e: mask = { ...newPart({ compression: 0x03, bitOrder: 0, ideSize: 1, bands: null, space: null }) }; break;
       case 0x8f: if (current) current.mask = mask; else image.mask = mask; mask = null; break;
       case 0xfe92: {
@@ -165,7 +166,12 @@ export function parseIoca(segment) {
     if (!p.width) p.width = image.width;
     if (!p.height) p.height = image.height;
   }
-  if (image.mask) image.mask.data = concat(image.mask.data);
+  if (image.mask) {
+    image.mask.data = concat(image.mask.data);
+    // An untiled image's mask comes before its first Image Data, when the part does not exist
+    // yet (IOCA "Transparency Masks"): it belongs to the image's only part.
+    if (image.parts.length === 1 && !image.parts[0].mask) image.parts[0].mask = image.mask;
+  }
   return image;
 }
 
@@ -229,10 +235,13 @@ function bilevel(data, width, height, compression) {
  *   mask?: object, error: string|null}} Pixels (encodedPlanes: one encoded image per color band).
  */
 export function decodePart(p, { samples = false } = {}) {
-  const out = { x: p.x, y: p.y, width: p.width, height: p.height, error: null };
+  const out = { x: p.x, y: p.y, width: p.width, height: p.height, relres: p.relres ?? 1, error: null };
   if (p.mask) {
-    const m = bilevel(p.mask.data, p.mask.width || p.width, p.mask.height || p.height, p.mask.compression);
-    if (m.bits) out.mask = { width: p.mask.width || p.width, height: p.mask.height || p.height, rowBytes: m.rowBytes, bits: m.bits };
+    // The mask has the resolution of the presentation space (RELRES does not apply to it).
+    const mw = p.mask.width || p.width * (p.relres ?? 1);
+    const mh = p.mask.height || p.height * (p.relres ?? 1);
+    const m = bilevel(p.mask.data, mw, mh, p.mask.compression);
+    if (m.bits) out.mask = { width: mw, height: mh, rowBytes: m.rowBytes, bits: m.bits };
     if (m.error) out.error = `transparency mask: ${m.error}`;
   }
   if (p.compression === 0x83) {
@@ -294,10 +303,11 @@ export async function readIocaImage(file, row, options = {}) {
   const fields = await collectFields(file, row, new Set([IDD, IPD]));
   const idd = fields.find((f) => f.id === IDD)?.data;
   const image = parseIoca(concat(fields.filter((f) => f.id === IPD).map((f) => f.data)));
-  if (idd && (!image.xRes || !image.width)) {
-    const k = toPageUnits(idd[0], u(idd, 1, 2));
-    image.xRes ||= 1440 / k;
-    image.yRes ||= 1440 / toPageUnits(idd[0], u(idd, 3, 2));
+  if (idd) {
+    // The IDD resolution writes the image into the Image Presentation Space; the Image Size
+    // resolution is not used for that (IOCA Appendix D, MO:DCA IDD, Examples 1–3).
+    image.xRes = 1440 / toPageUnits(idd[0], u(idd, 1, 2)) || image.xRes;
+    image.yRes = 1440 / toPageUnits(idd[0], u(idd, 3, 2)) || image.yRes;
     image.width ||= u(idd, 5, 2);
     image.height ||= u(idd, 7, 2);
   }
@@ -333,7 +343,8 @@ export async function readJbig2Image(file, row) {
 /**
  * Mapping options of the object area (MO:DCA Reference AFPC-0004-11, Mapping Option triplet
  * X'04': X'00' position, X'10' position and trim, X'20' scale to fit, X'30' center and trim,
- * X'60' scale to fill; X'41', X'42', X'50' are migration mappings, presented here as position).
+ * X'60' scale to fill; X'41' and X'42' are handled in renderIoca, X'50' replicate and trim is
+ * presented as position).
  */
 const MAPPING = { position: 0x00, positionAndTrim: 0x10, scaleToFit: 0x20, centerAndTrim: 0x30, scaleToFill: 0x60 };
 
@@ -367,6 +378,17 @@ export function placeInArea(area, w, h) {
 }
 
 /**
+ * Resolution of the presentation device for mappings that depend on it: the viewer takes the
+ * document's resolution (from its page descriptor), 240 dpi when it names none (maintainer
+ * decision 2026-11-28, review T359/T384).
+ * @param {{resolution?: number|null}} r Render context.
+ * @returns {number} Pels per inch.
+ */
+export function deviceResolution(r) {
+  return r?.resolution || 240;
+}
+
+/**
  * Renders an IOCA image object as an image item.
  * @param {object} r Render context.
  * @param {object} file File record.
@@ -380,14 +402,34 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
   const fields = await collectFields(file, row, new Set([IDD, IPD]));
   const image = parseIoca(concat(fields.filter((f) => f.id === IPD).map((f) => f.data)));
   const idd = fields.find((f) => f.id === IDD)?.data;
-  const xRes = image.xRes || (idd ? 1440 / toPageUnits(idd[0], u(idd, 1, 2)) : 240);
-  const yRes = image.yRes || (idd ? 1440 / toPageUnits(idd[0], u(idd, 3, 2)) : 240);
+  // The IDD gives the Image Presentation Space: its resolution writes the image into it and its
+  // size is what the mapping option maps into the object area; the image starts at its origin
+  // (IOCA Appendix D, MO:DCA IDD). Without an IDD, the Image Size parameter is used.
+  const xRes = (idd ? 1440 / toPageUnits(idd[0], u(idd, 1, 2)) : 0) || image.xRes || 240;
+  const yRes = (idd ? 1440 / toPageUnits(idd[0], u(idd, 3, 2)) : 0) || image.yRes || 240;
   const width = image.width || (idd ? u(idd, 5, 2) : 0);
   const height = image.height || (idd ? u(idd, 7, 2) : 0);
+  const ipsWidth = (idd ? u(idd, 5, 2) : 0) || width;
+  const ipsHeight = (idd ? u(idd, 7, 2) : 0) || height;
   const area = (await readObjectArea(file, row, env, areaOverride)) ?? { x: 0, y: 0, width: null, height: null, contentX: 0, contentY: 0, rotation: 0, mappingOption: null };
   const unsupported = [...new Set(image.parts.map((p) => p.compression))]
     .filter((c) => ![0x03, 0x01, 0x06, 0x82, 0x80, 0x81, 0x09, 0x0d, 0x0e, 0x0c, 0x83, 0x84].includes(c));
-  const place = placeInArea({ ...area, x: origin.x + area.x, y: origin.y + area.y }, width * 1440 / xRes, height * 1440 / yRes);
+  let place;
+  if (area.mappingOption === 0x41 || area.mappingOption === 0x42) {
+    // IM migration mappings (MO:DCA "Coexistence Parameters"): each image point on one device pel
+    // (X'42': on two by two), at the object area origin, trimmed to the object area. The device
+    // resolution is the document's (maintainer decision 2026-11-28; 240 when not known).
+    const pel = (1440 / deviceResolution(r)) * (area.mappingOption === 0x42 ? 2 : 1);
+    const x = origin.x + area.x;
+    const y = origin.y + area.y;
+    place = { rect: { x, y, width: width * pel, height: height * pel },
+      clip: area.width && area.height ? { x, y, width: area.width, height: area.height } : null };
+  } else {
+    const ips = placeInArea({ ...area, x: origin.x + area.x, y: origin.y + area.y }, ipsWidth * 1440 / xRes, ipsHeight * 1440 / yRes);
+    const kx = ips.rect.width / (ipsWidth * 1440 / xRes || 1);
+    const ky = ips.rect.height / (ipsHeight * 1440 / yRes || 1);
+    place = { rect: { x: ips.rect.x, y: ips.rect.y, width: width * 1440 / xRes * kx, height: height * 1440 / yRes * ky }, clip: ips.clip };
+  }
   if (!unsupported.length && image.parts.some((p) => p.compression === 0x84)) {
     // JBIG2 (T311): drawn by pdf.js from a one-page PDF with the image as a mask, so its 0 pels
     // stay transparent (workspace getEmbeddedObjectBytes builds it).

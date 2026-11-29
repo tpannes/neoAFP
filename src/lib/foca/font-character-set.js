@@ -132,10 +132,11 @@ export async function readFontCharacterSet(file, beginRow) {
   for (const { data } of byId(FNP)) {
     for (let pos = 0; pos + 22 <= data.length; pos += rg.fnp) {
       font.positions.push({
-        maxAscender: u(data, pos + 6, 2),
-        maxDescender: u(data, pos + 8, 2),
+        // MaxAscHt, MaxDesDp and UscorePos are signed (FOCA "Font Position").
+        maxAscender: s(data, pos + 6, 2),
+        maxDescender: s(data, pos + 8, 2),
         underscoreWidth: u(data, pos + 17, 2),
-        underscorePosition: u(data, pos + 20, 2),
+        underscorePosition: s(data, pos + 20, 2),
       });
     }
   }

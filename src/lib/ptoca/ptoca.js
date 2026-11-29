@@ -32,12 +32,22 @@ export const CONTROL_SEQUENCE_TABLE = specTable('PTOCA Reference (AFPC-0009-04)'
 /** Control sequence type → short name. */
 export const CONTROL_SEQUENCES = shortNames(CONTROL_SEQUENCE_TABLE);
 
-/** Standard OCA named colors (Set Text Color) as RGB hex. */
+/** Color of medium (X'FF08'): the paper, drawn opaque in paper white (IPDS "IPDS Default Mixing Rule", note 1). */
+export const COLOR_OF_MEDIUM = '#ffffff';
+
+/**
+ * Standard OCA named colors as RGB hex (Standard OCA Color Value Table: PTOCA, GOCA, BCOCA, IPDS
+ * Table 41, MO:DCA "Color Resources"). X'FF01'–X'FF06' are the same colors as X'0001'–X'0006';
+ * the defaults X'0000', X'FF00', X'FF07' (printer default) and X'FFFF' (default hierarchy) are
+ * black; X'FF08' is color of medium.
+ */
 export const NAMED_COLORS = Object.freeze({
   0x0001: '#0000ff', 0x0002: '#ff0000', 0x0003: '#ff00ff', 0x0004: '#00ff00', 0x0005: '#00ffff',
-  0x0006: '#ffff00', 0x0007: '#ffffff', 0x0008: '#000000', 0x0009: '#000080', 0x000a: '#ff8000',
-  0x000b: '#800080', 0x000c: '#008000', 0x000d: '#008080', 0x000e: '#808000', 0x000f: '#808080',
-  0x0010: '#804000', 0xff00: '#000000', 0xff07: '#000000', 0xff08: '#000000', 0x0000: '#000000',
+  0x0006: '#ffff00', 0x0007: '#ffffff', 0x0008: '#000000', 0x0009: '#0000aa', 0x000a: '#ff8000',
+  0x000b: '#aa00aa', 0x000c: '#009200', 0x000d: '#0092aa', 0x000e: '#c4a020', 0x000f: '#838383',
+  0x0010: '#903000',
+  0xff01: '#0000ff', 0xff02: '#ff0000', 0xff03: '#ff00ff', 0xff04: '#00ff00', 0xff05: '#00ffff', 0xff06: '#ffff00',
+  0x0000: '#000000', 0xff00: '#000000', 0xff07: '#000000', 0xffff: '#000000', 0xff08: COLOR_OF_MEDIUM,
 });
 
 /**
@@ -81,7 +91,12 @@ export function extendedColor(d) {
       const [c, m, y, k] = [0, 1, 2, 3].map((i) => value[i] / 255);
       return hex(255 * (1 - c) * (1 - k), 255 * (1 - m) * (1 - k), 255 * (1 - y) * (1 - k));
     }
-    case 0x06: return value[0] === 0 && value[1] === 0 ? '#000000' : '#808080'; // highlight color
+    case 0x06: { // highlight: simulated with black at the given coverage, plus shading (MO:DCA "Highlight Color Space")
+      const coverage = d[7] === 8 && value.length > 2 ? Math.min(100, value[2]) : 100;
+      const shading = d[7] === 8 && d[8] === 8 && value.length > 3 ? value[3] : d[7] === 0 && d[8] === 8 && value.length > 2 ? value[2] : 0;
+      const gray = 255 * (1 - Math.min(100, coverage + shading) / 100);
+      return hex(gray, gray, gray);
+    }
     case 0x08: return labToRgb(value[0] * 100 / 255, s(value, 1, 1), s(value, 2, 1)); // CIELab
     case 0x40: return NAMED_COLORS[u(value, 0, 2)] ?? '#000000'; // standard OCA
     default: return null;
@@ -274,9 +289,14 @@ export function runPtoca(parts, ctx) {
         break;
       }
       case 0xf8: break; // NOP
+      case 0x6c: glc = { advance: s(d, 0, 2) * k }; unknown.add(0x6d); break; // GLC (glyphs not drawn yet, T395)
+      case 0x8a: case 0x8c: case 0x8e: break; // GIR, GAR, GOR: part of a GLC chain
+      case 0x6a: break; // UCT: its code points are handled by the main loop
       default: unknown.add(type);
     }
   };
+  /** Open Glyph Layout Control chain: the advance applied when the chain ends (PTOCA "GLC"). */
+  let glc = null;
 
   for (const [n, data] of parts.entries()) {
     part = n;
@@ -297,10 +317,26 @@ export function runPtoca(parts, ctx) {
       const len = data[pos];
       const type = data[pos + 1];
       if (len < 2 || pos + len > data.length) break;
-      control(type & 0xfe, data.subarray(pos + 2, pos + len));
+      const body = data.subarray(pos + 2, pos + len);
+      control(type & 0xfe, body);
       pos += len;
       chained = (type & 0x01) === 1;
       textStart = pos;
+      if ((type & 0xfe) === 0x6a) {
+        // UCT: CTLNGTH bytes of code points follow, none of them a control sequence prefix. In a
+        // GLC chain they only describe the glyphs and are not drawn; a stand-alone UCT is drawn
+        // like TRN data (PTOCA "Unicode Complex Text", no complex text processing here).
+        const n = Math.min(u(body, 2, 2), data.length - pos);
+        if (!glc) text(data.subarray(pos, pos + n));
+        pos += n;
+        textStart = pos;
+        chained = false;
+      }
+      if (glc && !chained) {
+        // End of the GLC chain: the current inline position moves by IADVNCE.
+        if (glc.advance) moveInline(st.i + glc.advance, 'rmi');
+        glc = null;
+      }
     }
     if (!chained) text(data.subarray(textStart, data.length));
   }

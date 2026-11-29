@@ -141,6 +141,7 @@
     "node.environmentGroup": "环境组",
     "node.objectEnvironmentGroup": "对象环境组",
     "node.documentEnvironmentGroup": "文档环境组",
+    "node.resourceEnvironmentGroup": "资源环境组",
     "node.documentIndex": "文档索引",
     "node.resourceGroup": "资源组",
     "node.resource": "资源",

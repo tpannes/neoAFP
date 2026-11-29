@@ -113,34 +113,49 @@ async function composeTiles(px) {
   const ctx = canvas.getContext('2d');
   for (const t of px.tiles) {
     if (!t.width || !t.height) continue;
-    const tile = makeCanvas(t.width, t.height);
+    // A tile with RELRES 2 has half the resolution of the presentation space: it covers twice
+    // its size in image points (IOCA "Tile Size").
+    const r = t.relres ?? 1;
+    const w = t.width * r;
+    const h = t.height * r;
+    const tile = makeCanvas(w, h);
     const tctx = tile.getContext('2d');
-    if (t.encodedPlanes) {
+    if (t.encodedPlanes || t.encodedBytes) {
+      let source;
       try {
-        const img = tctx.createImageData(t.width, t.height);
-        img.data.set(await combinePlanes(t));
-        tctx.putImageData(img, 0, 0);
+        if (t.encodedPlanes) {
+          source = makeCanvas(t.width, t.height);
+          const sctx = source.getContext('2d');
+          const img = sctx.createImageData(t.width, t.height);
+          img.data.set(await combinePlanes(t));
+          sctx.putImageData(img, 0, 0);
+        } else {
+          source = await createImageBitmap(new Blob([t.encodedBytes], { type: t.mimeType ?? 'image/jpeg' }));
+        }
       } catch {
         continue;
       }
-    } else if (t.encodedBytes) {
-      try {
-        tctx.drawImage(await createImageBitmap(new Blob([t.encodedBytes], { type: t.mimeType ?? 'image/jpeg' })), 0, 0, t.width, t.height);
-      } catch {
-        continue;
-      }
+      // JPEG tile data is padded on the left and top to the next 8-pixel boundary of the tile
+      // resolution (XOFFSET, YOFFSET mod 8 × RELRES in presentation space points) and on the
+      // right and bottom; the padding is discarded (IOCA "Tile Size", note 6).
+      const padX = t.encodedBytes ? (t.x ?? 0) % (8 * r) : 0;
+      const padY = t.encodedBytes ? (t.y ?? 0) % (8 * r) : 0;
+      tctx.drawImage(source, -padX, -padY, source.width * r, source.height * r);
     } else {
-      const img = tctx.createImageData(t.width, t.height);
+      const source = makeCanvas(t.width, t.height);
+      const sctx = source.getContext('2d');
+      const img = sctx.createImageData(t.width, t.height);
       if (t.rgba) img.data.set(t.rgba.subarray(0, img.data.length));
       else if (t.bilevel) paintBits(img, t.bilevel, t.width, t.height, [0, 0, 0]);
-      tctx.putImageData(img, 0, 0);
+      sctx.putImageData(img, 0, 0);
+      tctx.drawImage(source, 0, 0, w, h);
     }
     if (t.mask) {
-      const img = tctx.getImageData(0, 0, t.width, t.height);
-      for (let y = 0; y < t.height; y++) {
-        for (let x = 0; x < t.width; x++) {
+      const img = tctx.getImageData(0, 0, w, h);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
           const on = y < t.mask.height && x < t.mask.width && (t.mask.bits[y * t.mask.rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1;
-          if (!on) img.data[(y * t.width + x) * 4 + 3] = 0;
+          if (!on) img.data[(y * w + x) * 4 + 3] = 0;
         }
       }
       tctx.putImageData(img, 0, 0);

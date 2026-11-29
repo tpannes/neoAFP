@@ -100,7 +100,16 @@ export function triplets(d, at = 0) {
   while (pos + 2 <= d.length) {
     const len = d[pos];
     if (len < 2 || pos + len > d.length) break;
-    out.push({ id: d[pos + 1], body: d.subarray(pos + 2, pos + len) });
+    const prev = out[out.length - 1];
+    if (d[pos + 1] === 0xff && prev && len >= 4) {
+      // Triplet Extender X'FF' (MO:DCA): its data (from byte 4) is appended to the preceding triplet.
+      const body = new Uint8Array(prev.body.length + len - 4);
+      body.set(prev.body);
+      body.set(d.subarray(pos + 4, pos + len), prev.body.length);
+      prev.body = body;
+    } else {
+      out.push({ id: d[pos + 1], body: d.subarray(pos + 2, pos + len) });
+    }
     pos += len;
   }
   return out;

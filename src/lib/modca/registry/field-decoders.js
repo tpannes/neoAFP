@@ -316,7 +316,7 @@ const DECODERS = {
  * Decoders added for the structure view (task T104), from the syntax tables of
  * MO:DCA Reference AFPC-0004-11 (chapter 5) and FOCA Reference AFPC-0006-06 (chapter 6).
  * Begin and End fields: name in bytes 0–7, triplets from byte 8 where the field has them.
- * Not decoded (shown raw): Color Attribute Table fields BCA, ECA, CAT, MCA (not in
+ * Not decoded (shown raw): Color Attribute Table fields BCA, ECA, CAT, MCA (MO:DCA-L only, not in
  * AFPC-0004-11), PGP format 1 (X'D3ACAF', retired), the line-data page definition fields BDM,
  * EDM, BPM, EPM (AFP Line Data Reference, not available here), CPI (its group length is given by
  * CPC and Unicode entries have variable length) and FNN (variable-length sections).
@@ -328,11 +328,12 @@ const NAMED = {
   0xd3a8fb: 'IdoName', 0xd3a9fb: 'IdoName', 0xd3a8bb: 'GdoName', 0xd3a9bb: 'GdoName', 0xd3a8eb: 'BCdoName',
   0xd3a9eb: 'BCdoName', 0xd3a992: 'ObjCName', 0xd3a8cd: 'FMName', 0xd3a8cc: 'MMName',
   0xd3a889: 'CSName', 0xd3a887: 'CPName', // BFN, BCP (FOCA)
+  0xd3a8d9: 'REGName', // BSG
 };
 /** Begin/End fields with a name only (no triplets). */
 const NAME_ONLY = {
   0xd3a9c9: 'AEGName', 0xd3a9c7: 'OEGName', 0xd3a9c4: 'DEGName', 0xd3a9ce: 'RSName', 0xd3a95f: 'PsegName',
-  0xd3a9cd: 'FMName', 0xd3a9cc: 'MMName', 0xd3a88a: 'CFName', 0xd3a98a: 'CFName', 0xd3a987: 'CPName', 0xd3a989: 'CSName',
+  0xd3a9cd: 'FMName', 0xd3a9cc: 'MMName', 0xd3a9d9: 'REGName', 0xd3a88a: 'CFName', 0xd3a98a: 'CFName', 0xd3a987: 'CPName', 0xd3a989: 'CSName',
 };
 for (const [id, name] of Object.entries(NAMED)) DECODERS[id] = withTriplets(NAME(name), 8);
 for (const [id, name] of Object.entries(NAME_ONLY)) DECODERS[id] = withTriplets(NAME(name), null);
@@ -352,6 +353,10 @@ Object.assign(DECODERS, {
   0xd3abcd: lengthGroups(0, [], [], 2), // MMD
   0xd3ab88: lengthGroups(0, [], [], 8), // MMT
   0xd3ab92: lengthGroups(0, [], [], 2), // MCD
+  0xd3ab9b: lengthGroups(0, [], [], 2), // MPT
+  0xd3abaf: lengthGroups(0, [], [], 2), // MPG
+  0xd3adc3: lengthGroups(0, [], [[2, 1, 'code', 'ObjType'], [5, 1, 'code', 'ProcFlgs'], [6, 3, 'sbin', 'XocaOset'],
+    [9, 3, 'sbin', 'YocaOset']], 12), // PPO
   0xd3b15f: fixedGroups(4, [[0, 1, 'ubin', 'RGLength']], (d) => d[0], [[4, 8, 'char', 'PsegName']]), // MPS
   0xd3b1df: fixedGroups(4, [[0, 1, 'ubin', 'RGLength']], (d) => d[0], [[0, 1, 'ubin', 'OVLid'], [1, 1, 'code', 'Flags'],
     [4, 8, 'char', 'OVLname']]), // MMO

@@ -9,11 +9,11 @@
  * and mapping option replace the object's own (MO:DCA Reference, "Include Object").
  */
 
-import { collectFields, concat, fieldData } from '../modca/access.js';
+import { collectFields, concat, fieldData, childRows } from '../modca/access.js';
 import { u, toPageUnits } from '../modca/bytes.js';
-import { decodeIOB, decodeBeginName } from '../modca/structures.js';
+import { decodeIOB, decodeBeginName, readCommonTriplets } from '../modca/structures.js';
 import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor } from '../render/page-renderer.js';
-import { placeInArea } from '../ioca/ioca.js';
+import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
 import { isFontOid, OID_METADATA } from './object-types.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
@@ -138,9 +138,10 @@ export function pdfPageSize(d) {
  *   contentY: number, mappingOption: number|null, rotation: number}} area Object area (page units, absolute).
  * @param {{file: object, row: number}} source Field that placed the object (for links and messages).
  * @param {number} pdfPage PDF page to show (1-based).
+ * @param {{x: number, y: number}|null} [resolution] Image Resolution (X'9A') of the including IOB, in dpi.
  * @returns {Promise<object[]>} Render items.
  */
-async function renderContainerContent(r, file, row, area, source, pdfPage = 1) {
+async function renderContainerContent(r, file, row, area, source, pdfPage = 1, resolution = null) {
   const c = await readContainer(file, row);
   // Metadata Objects are not presentation objects (MO:DCA "Metadata Objects in AFP").
   if (c.oid === OID_METADATA) return [];
@@ -160,7 +161,13 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1) {
     const hdr = c.format === 'tiff' ? readTiff(c.bytes) : imageHeader(c.bytes, c.format);
     if (!hdr || !hdr.width) return unsupported(`${c.format.toUpperCase()} image could not be read`);
     if (hdr.error && !hdr.bilevel && !hdr.rgba) return unsupported(hdr.error);
-    const place = placeInArea(area, hdr.width * 1440 / (hdr.xRes || 96), hdr.height * 1440 / (hdr.yRes || 96));
+    // Image resolution: the Image Resolution triplet X'9A' on the IOB, else on the container's
+    // CDD; else TIFF's own tags; JPEG, PNG and GIF resolutions inside the object are unreliable or
+    // ignored (MO:DCA registry, AFPC JPEG Subset "Other Issues"): the device resolution is used.
+    const given = resolution ?? await containerResolution(file, row);
+    const xRes = given?.x ?? (c.format === 'tiff' ? hdr.xRes : deviceResolution(r));
+    const yRes = given?.y ?? (c.format === 'tiff' ? hdr.yRes : deviceResolution(r));
+    const place = placeInArea(area, hdr.width * 1440 / (xRes || 96), hdr.height * 1440 / (yRes || 96));
     return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, imageRef: `${file.id}:${row}`, colorSpace: c.format, pixelSpace: imagePixelSpace(c.bytes, c.format), ...base }];
   }
   if (c.format === 'jpeg2000') {
@@ -172,6 +179,21 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1) {
   }
   if (c.format === 'truetype') return []; // font resource, not drawn by itself
   return unsupported(`object container format not supported${c.oid ? ` (${c.oid})` : ''}`);
+}
+
+/**
+ * Image Resolution triplet X'9A' on the Container Data Descriptor in the container's object
+ * environment group, if any.
+ * @param {object} file File record.
+ * @param {number} row Row of Begin Object Container.
+ * @returns {Promise<{x: number, y: number}|null>} Resolution in dpi.
+ */
+async function containerResolution(file, row) {
+  const oeg = childRows(file.index, row).find((c) => file.index.id[c] === 0xd3a8c7);
+  if (oeg === undefined) return null;
+  const cdd = childRows(file.index, oeg).find((c) => file.index.id[c] === 0xd3a692);
+  if (cdd === undefined) return null;
+  return readCommonTriplets((await fieldData(file, cdd)).subarray(12)).imageResolution ?? null;
 }
 
 /**
@@ -222,7 +244,7 @@ async function renderIncludeObject(r, file, row, env, origin) {
   // Without a Mapping Option triplet on the IOB, the object's own mapping applies (MO:DCA IOB semantics).
   area.mappingOption ??= (await readObjectArea(target, entry.beginRow, env))?.mappingOption ?? null;
   if (type === 'objectContainer') {
-    return renderContainerContent(r, target, entry.beginRow, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, iob.pdfPage ?? 1);
+    return renderContainerContent(r, target, entry.beginRow, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, iob.pdfPage ?? 1, iob.imageResolution ?? null);
   }
   if (type === 'pageSegment' || type === 'overlay') {
     return renderContent(r, target, entry.beginRow, env, { x: origin.x + area.x, y: origin.y + area.y }, 1);

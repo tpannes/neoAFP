@@ -17,7 +17,11 @@
  *
  * Expected: sheet 1 holds pages 1–2 (front) and 3–4 (back), sheet 2 holds page 5 on the front
  * only (the IMM starts a new sheet); print information per page as set in the medium maps
- * (SC-005).
+ * (SC-005). The PGP groups use default N-up placement (SHside X'00'/X'01'), so the first front
+ * and the first back group apply to every page of that side, measured from the partition origin:
+ * with 2-up the medium presentation space is turned by 90° (Portrait: counterclockwise) and its
+ * longer axis halved (MO:DCA "N-up Presentation", Figures 21 and 62; T381), so the pages stand at
+ * (0, 11906) and (8419, 11906), turned 270°.
  *
  * Running this module directly writes us1-formdef-duplex.afp next to it.
  */

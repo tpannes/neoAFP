@@ -1,0 +1,61 @@
+/**
+ * IOCA review fixes (T364–T366, T373): the transparency mask of an untiled image belongs to its
+ * part; Image Size unit base X'02' gives no resolution; Tile Size RELRES is kept; the IDD
+ * resolution decides the image size on the page.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseIoca, decodePart } from '../../src/lib/ioca/ioca.js';
+
+const size = (base, res, w, h) => [0x94, 0x09, base, res >> 8, res & 0xff, res >> 8, res & 0xff, w >> 8, w & 0xff, h >> 8, h & 0xff];
+
+test('the mask of an untiled image is applied to its part', () => {
+  const seg = [0x70, 0x00, 0x91, 0x01, 0xff, ...size(0, 0x960, 8, 1), 0x95, 0x02, 0x03, 0x01,
+    0x8e, 0x00, ...size(0, 0x960, 8, 1), 0xfe, 0x92, 0x00, 0x01, 0x0f, 0x8f, 0x00,
+    0xfe, 0x92, 0x00, 0x01, 0xff, 0x93, 0x00, 0x71, 0x00];
+  const img = parseIoca(Uint8Array.from(seg));
+  assert.equal(img.parts.length, 1);
+  assert.ok(img.parts[0].mask);
+  const part = decodePart(img.parts[0]);
+  assert.deepEqual([...part.mask.bits], [0x0f]);
+});
+
+test('unit base X\'02\' gives an undefined resolution', () => {
+  const img = parseIoca(Uint8Array.from([0x70, 0x00, 0x91, 0x01, 0xff, ...size(2, 2, 8, 1), 0x93, 0x00, 0x71, 0x00]));
+  assert.equal(img.xRes, 0);
+  assert.equal(img.yRes, 0);
+});
+
+test('Tile Size RELRES is kept and the mask keeps the presentation space size', () => {
+  const tile = [0x8c, 0x00, 0xb5, 0x08, 0, 0, 0, 8, 0, 0, 0, 0, 0xb6, 0x09, 0, 0, 0, 4, 0, 0, 0, 1, 0x02,
+    0x8e, 0x00, ...size(0, 0x960, 8, 2), 0xfe, 0x92, 0x00, 0x02, 0xf0, 0xf0, 0x8f, 0x00,
+    0xfe, 0x92, 0x00, 0x01, 0xf0, 0x8d, 0x00];
+  const seg = [0x70, 0x00, 0x91, 0x01, 0xff, ...size(0, 0x960, 16, 2), 0xfe, 0xbb, 0x00, 0x02, 0x00, 0x00, ...tile, 0x93, 0x00, 0x71, 0x00];
+  const img = parseIoca(Uint8Array.from(seg));
+  assert.equal(img.parts[0].relres, 2);
+  const part = decodePart(img.parts[0]);
+  assert.equal(part.relres, 2);
+  assert.deepEqual([part.mask.width, part.mask.height], [8, 2]);
+});
+
+test('the IDD resolution, not the Image Size resolution, sizes the image on the page', async () => {
+  const { bytes, field, uint, ebcdic, triplet, group, ID } = await import('../helpers/afp-builder.js');
+  const { createWorkspace, createBufferSource } = await import('../../src/lib/index.js');
+  // Image Size says 300 dpi, the IDD 240 dpi: 240 image points are 1 inch = 1440 page units.
+  const seg = Uint8Array.from([0x70, 0x00, 0x91, 0x01, 0xff, ...size(0, 3000, 240, 8), 0x95, 0x02, 0x03, 0x01,
+    0xfe, 0x92, 0x00, 240, ...new Array(240).fill(0xff), 0x93, 0x00, 0x71, 0x00]);
+  const idd = field('D3A6FB', bytes(0x00, uint(2400, 2), uint(2400, 2), uint(240, 2), uint(8, 2)));
+  const obd = field('D3A66B', bytes(triplet(0x43, 0x01), triplet(0x4b, 0x00, 0x00, uint(14400, 2), uint(14400, 2)),
+    triplet(0x4c, 0x02, uint(2880, 3), uint(2880, 3))));
+  const obp = field('D3AC6B', bytes(0x01, 23, uint(0, 3), uint(0, 3), uint(0, 2), uint(0x2d00, 2), 0x00,
+    uint(0, 3), uint(0, 3), uint(0, 2), uint(0x2d00, 2), 0x00));
+  const mio = field('D3ABFB', bytes(uint(5, 2), triplet(0x04, 0x00)));
+  const image = group('D3A8FB', 'IMG00001', group('D3A8C7', 'OEG00001', obd, obp, mio, idd), field('D3EEFB', seg));
+  const aeg = group(ID.BAG, 'AEG1', field(ID.PGD, bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(12240, 3), uint(15840, 3), uint(0, 3))));
+  const doc = bytes(field(ID.BDT, ebcdic('IDDDOC', 8)), group(ID.BPG, 'PAGE0001', aeg, image), field(ID.EDT, ebcdic('IDDDOC', 8)));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(doc, 'idd.afp')], 'file');
+  const model = await ws.getRenderModel(f.id, 1);
+  const item = model.items.find((i) => i.type === 'image');
+  assert.equal(Math.round(item.rect.width), 1440);
+});

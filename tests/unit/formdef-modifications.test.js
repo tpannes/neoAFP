@@ -75,3 +75,17 @@ test('PMC: overlay and preprinted form overlay with units and rotation', () => {
     { name: 'O1FORM', x: 6, y: 12, rotation: 0, form: true },
   ]);
 });
+
+test('a preprinted form overlay is drawn over the page by formblend (multiply), after the page data', async () => {
+  const { buildBytes: build } = await import('../fixtures/synthetic/us1-formdef-modifications.fixture.js');
+  const b = build();
+  const name = [0xd6, 0xf1, 0xd7, 0xd4, 0xc3, 0xd6, 0xe5, 0xd3]; // O1PMCOVL
+  for (let i = 0; i + 10 < b.length; i++) if (b[i] === 0x6c && b[i + 1] === 0xdf && name.every((c, k) => b[i + 2 + k] === c)) b[i + 1] = 0xdc;
+  const ws = createWorkspace();
+  await ws.addFiles([createBufferSource(b, 'pfo.afp')], 'file');
+  const items = (await ws.getRenderModel(ws.listDocuments()[0].id, 1)).items;
+  const pfo = items.filter((i) => i.pmcOverlay === 'O1PMCOVL');
+  assert.ok(pfo.length);
+  assert.ok(pfo.every((i) => i.blend === 'multiply'));
+  assert.ok(items.indexOf(pfo[0]) > items.findIndex((i) => !i.pmcOverlay));
+});

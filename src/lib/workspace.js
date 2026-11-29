@@ -470,7 +470,13 @@ export class Workspace {
       if (!entry) { r.missing('overlay', ov.name); continue; }
       const of = this.getFileRecord(entry.fileId);
       const drawn = await renderContent(r, of, entry.beginRow, await readEnvironment(of, entry.beginRow), { x: 0, y: 0 });
-      for (const item of drawn) page.items.push({ ...placeItem(item, { dx: ov.x, dy: ov.y, rotation: ov.rotation }), pmcOverlay: ov.name });
+      // A preprinted form overlay mixes with the page by formblend (drawn as multiply, T356).
+      // PgFlgs bit 2 (X'20'): the PMC offset is measured from the partition origin, with the page
+      // at 0° (MO:DCA PGP); in page coordinates that is the offset less the page's own offset.
+      const fromPartition = nUp && (flags & 0x20) && placed?.groupOffset;
+      const dx = fromPartition ? ov.x - placed.groupOffset.x : ov.x;
+      const dy = fromPartition ? ov.y - placed.groupOffset.y : ov.y;
+      for (const item of drawn) page.items.push({ ...placeItem(item, { dx, dy, rotation: ov.rotation }), pmcOverlay: ov.name, ...(ov.form ? { blend: 'multiply' } : {}) });
     }
     return page;
   }
@@ -890,6 +896,18 @@ export class Workspace {
     let height = sheet.mediumSize?.height ?? 0;
     const firstItem = {};
     const pageAreas = [];
+    // Medium overlays are merged into the medium presentation space before any page (IPDS
+    // "Merging Presentation Spaces", Figure 14): they lie below the pages.
+    const overlays = (side === 'back' && sheet.back?.mediumOverlays) || sheet.mediumOverlays;
+    for (const name of overlays) {
+      const entry = await this.catalog.lookup('overlay', name, r.lookupContext);
+      if (!entry) { r.missing('overlay', name); continue; }
+      const ov = this.getFileRecord(entry.fileId);
+      // Medium overlays come from the form definition, not from a field of the page.
+      for (const item of await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 })) {
+        items.push({ ...item, mediumOverlay: name });
+      }
+    }
     for (const p of placements) {
       const page = await this.#renderPageAsPrinted(r, file, p.pageNumber);
       // Constant forms control (MMC X'F9'): this sheet-side shows only its medium overlays.
@@ -902,16 +920,6 @@ export class Workspace {
       width = Math.max(width, area.x + area.width);
       height = Math.max(height, area.y + area.height);
       for (const item of page.items) items.push(placeItem(item, place));
-    }
-    const overlays = (side === 'back' && sheet.back?.mediumOverlays) || sheet.mediumOverlays;
-    for (const name of overlays) {
-      const entry = await this.catalog.lookup('overlay', name, r.lookupContext);
-      if (!entry) { r.missing('overlay', name); continue; }
-      const ov = this.getFileRecord(entry.fileId);
-      // Medium overlays come from the form definition, not from a field of the page.
-      for (const item of await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 })) {
-        items.push({ ...item, mediumOverlay: name });
-      }
     }
     if (!width || !height) {
       const info = await this.getPageInfo(documentId, sheet.front.placements[0]?.pageNumber ?? 1);

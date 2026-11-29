@@ -117,6 +117,9 @@ export async function readImImage(file, row) {
       out.offsetX = s(data, 0, 3);
       out.offsetY = s(data, 3, 3);
       out.rotation = orientation(u(data, 6, 2));
+      // XMap/YMap X'07D0': double dot, each image point on two device pels (MO:DCA "IOC").
+      out.scaleX = u(data, 18, 2) === 0x07d0 ? 2 : 1;
+      out.scaleY = u(data, 20, 2) === 0x07d0 ? 2 : 1;
     } else if (id === IID) {
       const unitX = toPageUnits(data[12], u(data, 14, 2));
       const unitY = toPageUnits(data[13], u(data, 16, 2));
@@ -183,8 +186,8 @@ async function renderImImage(r, file, row, env, origin) {
   for (const problem of im.problems) {
     r.report({ severity: 'warning', code: 'decodeFailed', fileId: file.id, offset: file.index.offset[row], params: { file: file.path, reason: `IM image: ${problem}` } });
   }
-  const width = im.image.width * 1440 / im.resolutionX;
-  const height = im.image.height * 1440 / im.resolutionY;
+  const width = im.image.width * 1440 / im.resolutionX * (im.scaleX ?? 1);
+  const height = im.image.height * 1440 / im.resolutionY * (im.scaleY ?? 1);
   return [{
     type: 'image',
     // IOC offsets are in the image's own units (resolution from IID), verified against a sample

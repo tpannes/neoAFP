@@ -116,29 +116,65 @@ export class CanvasRenderer {
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.setTransform(px, 0, 0, px, 0, 0);
     ctx.imageSmoothingEnabled = px < 0.4;
-    for (const [index, item] of model.items.entries()) {
+    const items = model.items;
+    for (let index = 0; index < items.length; index++) {
+      const item = items[index];
       if (item.testPrint && this.hideTestPrint) continue;
-      // Items of an object mapped with "… and trim" carry the object area as clip rectangle.
-      const { clip } = item;
-      if (clip) {
+      if (item.blend === 'multiply') {
+        // A preprinted form overlay is merged with itself by the default mixing rule, then with
+        // the sheet by formblend, simulated here by multiplying: its colors tint what lies
+        // below, its white leaves it unchanged (MO:DCA "Preprinted Form Overlay (PFO) Mixing").
+        let end = index;
+        while (end + 1 < items.length && items[end + 1].blend === 'multiply') end++;
+        const layer = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(canvas.width, canvas.height)
+          : Object.assign(document.createElement('canvas'), { width: canvas.width, height: canvas.height });
+        const lctx = layer.getContext('2d');
+        lctx.setTransform(px, 0, 0, px, 0, 0);
+        lctx.imageSmoothingEnabled = ctx.imageSmoothingEnabled;
+        for (let k = index; k <= end; k++) await this.#drawItem(lctx, items[k]);
         ctx.save();
-        ctx.beginPath();
-        ctx.rect(clip.x, clip.y, clip.width, clip.height);
-        ctx.clip();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.globalCompositeOperation = 'multiply';
+        ctx.drawImage(layer, 0, 0);
+        ctx.restore();
+        for (let k = index; k <= end; k++) {
+          if (highlight && marked(items[k], highlight, highlightFile)) this.#highlight(ctx, items[k]);
+          for (const range of highlightRuns?.get(k) ?? []) this.#highlight(ctx, items[k], range);
+        }
+        index = end;
+        continue;
       }
-      try {
-        if (item.type === 'glyphRun') await this.#glyphRun(ctx, item);
-        else if (item.type === 'rule') this.#rule(ctx, item);
-        else if (item.type === 'path') await this.#path(ctx, item);
-        else if (item.type === 'placeholder') this.#placeholder(ctx, item);
-        else if (itemRenderers.has(item.type)) await itemRenderers.get(item.type)(ctx, item, this);
-      } catch {
-        // One broken item must not stop the page.
-      }
-      if (clip) ctx.restore();
+      await this.#drawItem(ctx, item);
       if (highlight && marked(item, highlight, highlightFile)) this.#highlight(ctx, item);
       for (const range of highlightRuns?.get(index) ?? []) this.#highlight(ctx, item, range);
     }
+  }
+
+  /**
+   * Draws one render item, inside its clip rectangle if it has one.
+   * @param {CanvasRenderingContext2D} ctx Context.
+   * @param {object} item Render item.
+   * @returns {Promise<void>} Resolves when drawn.
+   */
+  async #drawItem(ctx, item) {
+    // Items of an object mapped with "… and trim" carry the object area as clip rectangle.
+    const { clip } = item;
+    if (clip) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(clip.x, clip.y, clip.width, clip.height);
+      ctx.clip();
+    }
+    try {
+      if (item.type === 'glyphRun') await this.#glyphRun(ctx, item);
+      else if (item.type === 'rule') this.#rule(ctx, item);
+      else if (item.type === 'path') await this.#path(ctx, item);
+      else if (item.type === 'placeholder') this.#placeholder(ctx, item);
+      else if (itemRenderers.has(item.type)) await itemRenderers.get(item.type)(ctx, item, this);
+    } catch {
+      // One broken item must not stop the page.
+    }
+    if (clip) ctx.restore();
   }
 
   /**

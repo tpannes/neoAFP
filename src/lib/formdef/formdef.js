@@ -30,7 +30,7 @@
  *   default).
  * - MMC Medium Modification Control: MMC id (1), reserved (1), keyword pairs. Keywords used:
  *   X'E1' input bin (media source), X'F4' duplex (1 simplex, 2 normal, 3 tumble), X'FC' N-up
- *   (1–4), X'D1' medium overlay local id, X'90'/X'91' output bin high/low byte. X'E1' and X'F4'
+ *   (1–4), X'F2' medium overlay local id, X'D1' offset stacking, X'90'/X'91' output bin high/low byte. X'E1' and X'F4'
  *   were verified against sample form definitions; the others follow the MO:DCA keyword list.
  * - MMO Map Medium Overlay: groups of local id and overlay name.
  * - MMT Map Media Type: media type name (Fully Qualified Name X'11').
@@ -134,8 +134,11 @@ async function readSettings(file, rows, base) {
       let h = u(d, 9, 3);
       let mediumOrientation = 0;
       for (const t of triplets(d, 13)) if (t.id === 0x68) mediumOrientation = t.body[0];
-      if (mediumOrientation === 0x01 || mediumOrientation === 0x03) [w, h] = [h, w];
+      // Landscape, Reverse Landscape and Portrait 90 put the Xm axis along a long side of the
+      // sheet (MO:DCA "Medium Orientation Triplet X'68'").
+      if (mediumOrientation === 0x01 || mediumOrientation === 0x03 || mediumOrientation === 0x04) [w, h] = [h, w];
       out.mediumSize = w && h ? { width: w * units.kx, height: h * units.ky } : out.mediumSize ?? null;
+      out.mediumOrientation = mediumOrientation;
     } else if (id === ID.PGP1) {
       out.pagePositions = [{ x: s(d, 0, 3) * units.kx, y: s(d, 3, 3) * units.ky, rotation: 0, side: 'front' }];
     } else if (id === ID.PGP2) {
@@ -144,8 +147,9 @@ async function readSettings(file, rows, base) {
       const rgLen = d[1] || 12;
       out.pagePositions = [];
       for (let pos = 2; pos + 9 <= d.length; pos += rgLen) {
+        // SHside: low bit = back side; high nibble 1–4 = explicit N-up partition, 0 = default placement.
         out.pagePositions.push({ x: s(d, pos, 3) * units.kx, y: s(d, pos + 3, 3) * units.ky,
-          rotation: orientation(u(d, pos + 6, 2)), side: (d[pos + 8] & 0x01) === 1 ? 'back' : 'front',
+          rotation: orientation(u(d, pos + 6, 2)), side: (d[pos + 8] & 0x01) === 1 ? 'back' : 'front', partition: d[pos + 8] >> 4,
           flags: rgLen >= 11 ? d[pos + 9] : 0, pmcId: rgLen >= 12 ? d[pos + 10] : null });
       }
     } else if (id === ID.MCC) {
@@ -332,6 +336,7 @@ export async function readFormDefinition(file, bfmRow) {
       controls: controlsOf(st.front),
       pmcs: st.pmcs,
       mediumSize: st.mediumSize ?? null,
+      mediumOrientation: st.mediumOrientation ?? 0,
       copies: st.copies ?? 1,
       finishing: st.finishing ?? [],
     });

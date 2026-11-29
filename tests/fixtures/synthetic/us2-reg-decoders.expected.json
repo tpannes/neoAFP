@@ -1,0 +1,170 @@
+{
+  "kind": "document",
+  "pageCount": 1,
+  "decodedFields": [
+    {
+      "offset": 17,
+      "id": "D3A8D9",
+      "parameters": [
+        {
+          "name": "REGName",
+          "value": "REG00001"
+        }
+      ],
+      "triplets": []
+    },
+    {
+      "offset": 34,
+      "id": "D3ABAF",
+      "parameters": [
+        {
+          "name": "RG 1 RGLength",
+          "value": 31
+        }
+      ],
+      "triplets": [
+        {
+          "id": 2,
+          "decoded": {
+            "fqnType": 131,
+            "fqnFormat": 0,
+            "nameHex": "C4D6C3F0F0F0F0F1",
+            "name": "DOC00001"
+          }
+        },
+        {
+          "id": 2,
+          "decoded": {
+            "fqnType": 135,
+            "fqnFormat": 0,
+            "nameHex": "D7C1C7C5F0F0F0F1",
+            "name": "PAGE0001"
+          }
+        },
+        {
+          "id": 157,
+          "decoded": {
+            "GrpFnct": "X'01'"
+          }
+        }
+      ]
+    },
+    {
+      "offset": 74,
+      "id": "D3ADC3",
+      "parameters": [
+        {
+          "name": "RG 1 RGLength",
+          "value": 78
+        },
+        {
+          "name": "RG 1 ObjType",
+          "value": "X'FB'"
+        },
+        {
+          "name": "RG 1 ProcFlgs",
+          "value": "X'00'"
+        },
+        {
+          "name": "RG 1 XocaOset",
+          "value": -1
+        },
+        {
+          "name": "RG 1 YocaOset",
+          "value": -1
+        }
+      ],
+      "triplets": [
+        {
+          "id": 2,
+          "decoded": {
+            "fqnType": 132,
+            "fqnFormat": 0,
+            "nameHex": "C9D4C7F0F0F0F0F1",
+            "name": "IMG00001"
+          }
+        },
+        {
+          "id": 224,
+          "decoded": {
+            "EncMthd": "X'01'",
+            "EncInfo": "X'0102'"
+          }
+        },
+        {
+          "id": 255,
+          "decoded": {
+            "DatExt": "X'0304'"
+          }
+        },
+        {
+          "id": 234,
+          "decoded": {
+            "IndFlags": "X'80'",
+            "AltTxtLen": 6,
+            "AltText": "Alt"
+          }
+        },
+        {
+          "id": 158,
+          "decoded": {
+            "SetupName": "S1"
+          }
+        },
+        {
+          "id": 143,
+          "decoded": {
+            "FctSetID": "X'0001'"
+          }
+        },
+        {
+          "id": 39,
+          "decoded": {
+            "TempOrient": "X'00'"
+          }
+        },
+        {
+          "id": 29,
+          "decoded": {
+            "IAxis": "X'0000'",
+            "BAxis": "X'2D00'"
+          }
+        },
+        {
+          "id": 115,
+          "decoded": null
+        }
+      ]
+    },
+    {
+      "offset": 161,
+      "id": "D3A9D9",
+      "parameters": [
+        {
+          "name": "REGName",
+          "value": "REG00001"
+        }
+      ],
+      "triplets": []
+    },
+    {
+      "offset": 349,
+      "id": "D3AB9B",
+      "parameters": [
+        {
+          "name": "RG 1 RGLength",
+          "value": 5
+        }
+      ],
+      "triplets": [
+        {
+          "id": 4,
+          "decoded": {
+            "mappingOption": 0
+          }
+        }
+      ]
+    }
+  ],
+  "diagnostics": []
+}

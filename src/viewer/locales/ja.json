@@ -141,6 +141,7 @@
     "node.environmentGroup": "環境グループ",
     "node.objectEnvironmentGroup": "オブジェクト環境グループ",
     "node.documentEnvironmentGroup": "ドキュメント環境グループ",
+    "node.resourceEnvironmentGroup": "リソース環境グループ",
     "node.documentIndex": "ドキュメント索引",
     "node.resourceGroup": "リソース・グループ",
     "node.resource": "リソース",

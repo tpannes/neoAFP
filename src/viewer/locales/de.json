@@ -141,6 +141,7 @@
     "node.environmentGroup": "Environment Group",
     "node.objectEnvironmentGroup": "Object Environment Group",
     "node.documentEnvironmentGroup": "Document Environment Group",
+    "node.resourceEnvironmentGroup": "Resource Environment Group",
     "node.documentIndex": "Dokumentindex",
     "node.resourceGroup": "Ressourcengruppe",
     "node.resource": "Ressource",

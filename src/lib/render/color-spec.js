@@ -20,7 +20,8 @@ const OCA_NAMES = {
   0x0000: 'Default', 0x0001: 'Blue', 0x0002: 'Red', 0x0003: 'Pink/Magenta', 0x0004: 'Green',
   0x0005: 'Turquoise/Cyan', 0x0006: 'Yellow', 0x0007: 'White', 0x0008: 'Black', 0x0009: 'Dark Blue',
   0x000a: 'Orange', 0x000b: 'Purple', 0x000c: 'Dark Green', 0x000d: 'Dark Turquoise', 0x000e: 'Mustard',
-  0x000f: 'Gray', 0x0010: 'Brown', 0xff00: 'Default', 0xff07: 'Default', 0xff08: 'Reset', 0xffff: 'Default',
+  0x000f: 'Gray', 0x0010: 'Brown', 0xff00: 'Default', 0xff01: 'Blue', 0xff02: 'Red', 0xff03: 'Pink/Magenta',
+  0xff04: 'Green', 0xff05: 'Turquoise/Cyan', 0xff06: 'Yellow', 0xff07: 'Default', 0xff08: 'Color of medium', 0xffff: 'Default',
 };
 
 /** Color spaces of extended colors (ColSpce). */

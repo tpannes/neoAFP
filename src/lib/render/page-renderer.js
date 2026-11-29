@@ -75,9 +75,10 @@ export async function readEnvironment(file, groupRow, inherit = null) {
   const { index } = file;
   const bag = childRows(index, groupRow).find((r) => index.id[r] === ID.BAG);
   if (bag === undefined) return env;
+  const textArea = { x: 0, y: 0, width: null, height: null, rotation: 0, contentX: 0, contentY: 0 };
   for (const row of childRows(index, bag)) {
     const id = index.id[row];
-    if (![ID.PGD, ID.PTD1, ID.PTD2, ID.MCF1, ID.MCF2, ID.MDR].includes(id)) continue;
+    if (![ID.PGD, ID.PTD1, ID.PTD2, ID.MCF1, ID.MCF2, ID.MDR, ID.OBD, ID.OBP].includes(id)) continue;
     const d = await fieldData(file, row);
     if (id === ID.PGD) {
       const pgd = decodePGD(d);
@@ -95,18 +96,36 @@ export async function readEnvironment(file, groupRow, inherit = null) {
       }
     } else if (id === ID.MDR) {
       for (const m of decodeMDR(d)) {
-        if (m.font && m.localId !== null) {
-          env.fonts.set(m.localId, { dataObject: { name: m.name, height: m.font.height || null }, rotation: m.font.rotation });
-        }
+        if (m.font && m.localId !== null) env.fonts.set(m.localId, dataObjectFontSpec(m));
       }
+    } else if (id === ID.OBD) {
+      // OBD and OBP in the AEG apply to the text objects without an OEG (MO:DCA "Text Objects").
+      const o = decodeOBD(d);
+      textArea.width = o.areaSize ? o.areaSize.width * (o.units ? toPageUnits(o.units.xBase, o.units.xUnits) : env.kx) : null;
+      textArea.height = o.areaSize ? o.areaSize.height * (o.units ? toPageUnits(o.units.yBase, o.units.yUnits) : env.ky) : null;
+      env.textArea = textArea;
+    } else if (id === ID.OBP) {
+      const o = decodeOBP(d);
+      Object.assign(textArea, { x: o.x * env.kx, y: o.y * env.ky, rotation: o.rotation, contentX: o.contentX * env.kx, contentY: o.contentY * env.ky });
+      env.textArea = textArea;
     }
   }
   return env;
 }
 
 /**
+ * Font spec of a data-object font mapped by a Map Data Resource repeating group.
+ * @param {{name: string, font: object, encoding?: object}} m Decoded MDR repeating group.
+ * @returns {object} Font spec.
+ */
+function dataObjectFontSpec(m) {
+  return { dataObject: { name: m.name, height: m.font.height || null, encoding: m.encoding ?? null }, rotation: m.font.rotation };
+}
+
+/**
  * Font mapping of an object (T300): the including environment's fonts, overridden by Map Coded
- * Font fields in the object's environment group (MO:DCA allows them for graphics objects).
+ * Font and Map Data Resource fields in the object's environment group (graphics, bar code and
+ * text objects with an OEG).
  * @param {object} file File record.
  * @param {number} objectRow Row of the object's Begin field.
  * @param {Environment} env Environment of the including page.
@@ -119,6 +138,12 @@ export async function readObjectFonts(file, objectRow, env) {
   if (oeg === undefined) return fonts;
   for (const row of childRows(index, oeg)) {
     const id = index.id[row];
+    if (id === ID.MDR) {
+      for (const m of decodeMDR(await fieldData(file, row))) {
+        if (m.font && m.localId !== null) fonts.set(m.localId, dataObjectFontSpec(m));
+      }
+      continue;
+    }
     if (id !== ID.MCF1 && id !== ID.MCF2) continue;
     const d = await fieldData(file, row);
     for (const m of id === ID.MCF1 ? decodeMCF1(d) : decodeMCF2(d)) {
@@ -259,15 +284,28 @@ export function textToPage(i, b, iDeg, bDeg, space) {
  */
 async function renderText(r, file, row, env, origin) {
   const { index } = file;
-  const ptd = env.ptd;
+  // A text object with an OEG brings its own PTD, fonts and object area; the AEG's OBD, OBP and
+  // PTD are then ignored. Without an OEG, the AEG's OBD/OBP (if any) and PTD apply (MO:DCA "Text
+  // Objects"). The text presentation space is placed by position mapping at the object content
+  // origin and turned with the object area.
+  const oeg = childRows(index, row).find((c) => index.id[c] === ID.BOG);
+  let ptd = env.ptd;
+  let fontSpecs = env.fonts;
+  let area = env.textArea ?? null;
+  if (oeg !== undefined) {
+    const own = childRows(index, oeg).find((c) => index.id[c] === ID.PTD2);
+    if (own !== undefined) ptd = decodePTD(await fieldData(file, own), 2);
+    fontSpecs = await readObjectFonts(file, row, env);
+    area = await readObjectArea(file, row, env);
+  }
   const kx = ptd ? toPageUnits(ptd.xBase, ptd.xUnits) : env.kx;
-  const area = await readObjectArea(file, row, env);
   const space = {
-    x: origin.x + (area?.x ?? 0),
-    y: origin.y + (area?.y ?? 0),
-    width: area?.width ?? (ptd ? ptd.width * kx : env.width),
-    height: area?.height ?? (ptd ? ptd.height * toPageUnits(ptd.yBase, ptd.yUnits) : env.height),
+    x: area?.contentX ?? 0,
+    y: area?.contentY ?? 0,
+    width: ptd ? ptd.width * kx : (area?.width ?? env.width),
+    height: ptd ? ptd.height * toPageUnits(ptd.yBase, ptd.yUnits) : (area?.height ?? env.height),
   };
+  const place = { dx: origin.x + (area?.x ?? 0), dy: origin.y + (area?.y ?? 0), rotation: area?.rotation ?? 0 };
   const parts = [];
   /** Field row of each part (the Presentation Text Data field; the descriptor for initial text). */
   const partRows = [];
@@ -276,7 +314,7 @@ async function renderText(r, file, row, env, origin) {
     if (index.id[child] === ID.PTX) { parts.push(await fieldData(file, child)); partRows.push(child); }
   }
   const fonts = new Map();
-  for (const [lid, spec] of env.fonts) fonts.set(lid, await r.fonts.resolve(spec));
+  for (const [lid, spec] of fontSpecs) fonts.set(lid, await r.fonts.resolve(spec));
   if (fonts.size === 0) fonts.set(0, await r.fonts.resolve({ codedFont: '' }));
   const defaultFont = fonts.values().next().value;
   const { segments, rules } = runPtoca(parts, {
@@ -313,7 +351,7 @@ async function renderText(r, file, row, env, origin) {
     items.push({ type: 'rule', x1, y1, x2, y2, thickness: Math.abs(rule.width), color: rule.color, ...colorSpecField(rule.colorSpec), sourceField: row,
       textField: partRows[rule.part] ?? row, fileId: file.id });
   }
-  return items;
+  return placeItems(items, place);
 }
 
 /**

@@ -228,7 +228,7 @@ async function scan(file, from, to, found, isDocument) {
       }
       case ID.GAD:
         for (const o of splitOrders(await read(row))) {
-          if (o.code === 0x0a && o.data.length) found.colors.add('graphics', NAMED_COLORS[o.data[0]] ?? null, 'oca');
+          if (o.code === 0x0a && o.data.length) found.colors.add('graphics', NAMED_COLORS[0xff00 | o.data[0]] ?? null, 'oca');
           else if (o.code === 0x26 && o.data.length >= 2) found.colors.add('graphics', NAMED_COLORS[u(o.data, 0, 2)] ?? null, 'oca');
           else if (o.code === 0xb2 && o.data.length >= 11) found.colors.extended('graphics', o.data);
         }

@@ -23,6 +23,7 @@ const FOCA = 'FOCA Reference (Font Object Content Architecture)';
 const IM = 'MO:DCA Reference (AFPC-0004), appendix "IM Image Object"';
 const PAGEDEF = 'AFP Line Data Reference (page definitions)';
 const RETIRED = 'MO:DCA Reference (AFPC-0004), retired structured fields';
+const MODCA_L = 'MO:DCA-L: The OS/2 PM Metafile (.met) Format (S550-1135, AFPC-0014)';
 
 /** [identifier, short name, full name, defining document]. */
 const FIELDS = [
@@ -44,8 +45,10 @@ const FIELDS = [
   ['D3A8CE', 'BRS', 'Begin Resource', MODCA], ['D3A9CE', 'ERS', 'End Resource', MODCA],
   ['D3A85F', 'BPS', 'Begin Page Segment', MODCA], ['D3A95F', 'EPS', 'End Page Segment', MODCA],
   ['D3A8DF', 'BMO', 'Begin Overlay', MODCA], ['D3A9DF', 'EMO', 'End Overlay', MODCA],
-  ['D3A877', 'BCA', 'Begin Color Attribute Table', MODCA], ['D3A977', 'ECA', 'End Color Attribute Table', MODCA],
-  ['D3B077', 'CAT', 'Color Attribute Table', MODCA],
+  ['D3A877', 'BCA', 'Begin Color Attribute Table', MODCA_L], ['D3A977', 'ECA', 'End Color Attribute Table', MODCA_L],
+  ['D3B077', 'CAT', 'Color Attribute Table', MODCA_L],
+  ['D3A8D9', 'BSG', 'Begin Resource Environment Group', MODCA], ['D3A9D9', 'ESG', 'End Resource Environment Group', MODCA],
+  ['D3ADC3', 'PPO', 'Preprocess Presentation Object', MODCA], ['D3ABAF', 'MPG', 'Map Page', MODCA],
   // Page descriptors, maps and includes
   ['D3A6AF', 'PGD', 'Page Descriptor', MODCA],
   ['D3A69B', 'PTD', 'Presentation Text Data Descriptor (format 1)', MODCA],
@@ -54,14 +57,14 @@ const FIELDS = [
   ['D3ABC3', 'MDR', 'Map Data Resource', MODCA], ['D3ABD8', 'MPO', 'Map Page Overlay', MODCA],
   ['D3B15F', 'MPS', 'Map Page Segment', MODCA], ['D3ABFB', 'MIO', 'Map Image Object', MODCA],
   ['D3ABBB', 'MGO', 'Map Graphics Object', MODCA], ['D3ABEB', 'MBC', 'Map Bar Code Object', MODCA],
-  ['D3AB92', 'MCD', 'Map Container Data', MODCA], ['D3AB77', 'MCA', 'Map Color Attribute Table', MODCA],
+  ['D3AB92', 'MCD', 'Map Container Data', MODCA], ['D3AB77', 'MCA', 'Map Color Attribute Table', MODCA_L],
   ['D3AF5F', 'IPS', 'Include Page Segment', MODCA], ['D3AFD8', 'IPO', 'Include Page Overlay', MODCA],
   ['D3AFC3', 'IOB', 'Include Object', MODCA], ['D3AFAF', 'IPG', 'Include Page', MODCA],
   ['D3ABCC', 'IMM', 'Invoke Medium Map', MODCA],
   ['D3A66B', 'OBD', 'Object Area Descriptor', MODCA], ['D3AC6B', 'OBP', 'Object Area Position', MODCA],
   // Presentation text
   ['D3A89B', 'BPT', 'Begin Presentation Text Object', MODCA], ['D3A99B', 'EPT', 'End Presentation Text Object', MODCA],
-  ['D3EE9B', 'PTX', 'Presentation Text Data', MODCA],
+  ['D3EE9B', 'PTX', 'Presentation Text Data', MODCA], ['D3AB9B', 'MPT', 'Map Presentation Text', MODCA],
   ['D3A79B', 'CTC', 'Composed Text Control', RETIRED],
   // Image (IOCA)
   ['D3A8FB', 'BIM', 'Begin Image Object', MODCA], ['D3A9FB', 'EIM', 'End Image Object', MODCA],
@@ -105,6 +108,13 @@ const FIELDS = [
   // Page definitions (recognized only to report them as unsupported)
   ['D3A8CB', 'BPM', 'Begin Page Map', PAGEDEF], ['D3A9CB', 'EPM', 'End Page Map', PAGEDEF],
   ['D3A8CA', 'BDM', 'Begin Data Map', PAGEDEF], ['D3A9CA', 'EDM', 'End Data Map', PAGEDEF],
+  ['D3A8E3', 'BDX', 'Begin Data Map Transmission Subcase', PAGEDEF], ['D3A9E3', 'EDX', 'End Data Map Transmission Subcase', PAGEDEF],
+  ['D3A6E3', 'DXD', 'Data Map Transmission Subcase Descriptor', PAGEDEF],
+  ['D3A6E7', 'LND', 'Line Descriptor', PAGEDEF], ['D3AAE7', 'LNC', 'Line Descriptor Count', PAGEDEF],
+  ['D3A68D', 'RCD', 'Record Descriptor', PAGEDEF], ['D3A68E', 'XMD', 'XML Descriptor', PAGEDEF],
+  ['D3A7CA', 'CCP', 'Conditional Processing Control', PAGEDEF],
+  ['D3AAEC', 'FDS', 'Fixed Data Size', PAGEDEF], ['D3EEEC', 'FDX', 'Fixed Data Text', PAGEDEF],
+  ['D3ABCA', 'IDM', 'Invoke Data Map', PAGEDEF],
 ];
 
 fieldRegistry.register(FIELDS.map(([hex, shortName, fullName, doc]) => ({

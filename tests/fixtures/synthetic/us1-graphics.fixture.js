@@ -32,7 +32,7 @@ const ORDERS = bytes(
   order(0xc0, 0x00, 0x00, pt(600, 550, 800, 400)), // GBOX: corner, opposite corner
   0x0a, 0x01, // GSCOL blue
   order(0xc5, pt(100, 300, 200, 380, 300, 220, 400, 300)), // GFLT
-  0x0a, 0x08, // GSCOL black
+  0x0a, 0x07, // GSCOL device default (X'FF07', black)
   order(0x22, pt(50, 50, 0, 0)), // GSAP: circle of radius 50 · multiplier
   order(0xc7, pt(1000, 450), 0x01, 0x00), // GFARC: center, multiplier 1.0
   order(0xe5, pt(500, 100, 600, 300, 800, 0, 900, 200)), // GCBEZ: start + 3 points
@@ -40,7 +40,7 @@ const ORDERS = bytes(
   0x68, 0x00, // GBAR
   order(0xc1, pt(950, 100, 1150, 100, 1150, 250, 950, 250, 950, 100)), // closed boundary
   order(0x60), // GEAR
-  0x0a, 0x08, // GSCOL black
+  0x0a, 0x07, // GSCOL device default (X'FF07', black)
   order(0x33, pt(60, 80)), // GSCC: character cell 60 × 80
   order(0xc3, pt(100, 50), ebcdic('GOCA')), // GCHST
 );

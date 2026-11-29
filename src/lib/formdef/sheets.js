@@ -98,11 +98,34 @@ export class SheetModel {
     for (let page = first; page <= last; page++) {
       const slot = page - first;
       const pageMap = this.maps[this.mapOfPage[page]];
-      const position = pageMap.pagePositions[slot % perSide] ?? pageMap.pagePositions[0] ?? { x: 0, y: 0, rotation: 0 };
-      const side = Math.floor(slot / perSide) === 0 ? sheet.front : sheet.back;
+      const groups = pageMap.pagePositions.length ? pageMap.pagePositions : [{ x: 0, y: 0, rotation: 0, side: 'front' }];
+      let group;
+      let back;
+      let partition;
+      if (perSide > 1 && isExplicit(pageMap)) {
+        // Explicit N-up placement: consecutive pages use consecutive repeating groups, each
+        // naming its partition and sheet side (MO:DCA PGP SHside X'10'–X'41').
+        group = groups[slot % groups.length];
+        back = group.side === 'back';
+        partition = Math.min(perSide, Math.max(1, group.partition));
+      } else if (perSide > 1) {
+        // Default N-up placement: consecutive partitions; one repeating group per side gives the
+        // offset and orientation of every page on that side.
+        back = Math.floor(slot / perSide) === 1;
+        const front = groups.find((g) => g.side !== 'back') ?? groups[0];
+        group = back ? (groups.find((g) => g.side === 'back') ?? front) : front;
+        partition = (slot % perSide) + 1;
+      } else {
+        back = Math.floor(slot / perSide) === 1;
+        group = groups[slot % perSide] ?? groups[0];
+        partition = 1;
+      }
+      const side = back && sheet.back ? sheet.back : sheet.front;
       if (forced && side === sheet.back) side.mediumOverlays ??= [...pageMap.mediumOverlays];
-      side.placements.push({ pageNumber: page, x: position.x, y: position.y, rotation: position.rotation ?? 0, partition: (slot % perSide) + 1,
-        flags: position.flags ?? 0, pmcId: position.pmcId ?? null });
+      const place = partitionPlacement(pageMap, perSide, partition, group);
+      side.placements.push({ pageNumber: page, x: place.x, y: place.y, rotation: place.rotation, partition,
+        partitionOrigin: place.partitionOrigin, groupOffset: { x: group.x, y: group.y },
+        flags: group.flags ?? 0, pmcId: group.pmcId ?? null });
     }
     return sheet;
   }
@@ -147,6 +170,60 @@ export class SheetModel {
 }
 
 /**
+ * Tells whether a medium map uses explicit N-up page placement (PGP SHside with a partition).
+ * @param {{pagePositions: {partition?: number}[]}} map Medium map.
+ * @returns {boolean} True for explicit placement.
+ */
+function isExplicit(map) {
+  return map.pagePositions.some((g) => (g.partition ?? 0) > 0);
+}
+
+/**
+ * Places a page in its N-up partition (MO:DCA "N-up Presentation", Figure 21, Figures 61–64).
+ * The medium is divided into N equal partitions. With 1-up and 4-up the partitions use the
+ * medium presentation space as it is (4-up: two by two, numbered along Xm first); with 2-up and
+ * 3-up the medium presentation space is turned by 90° (counterclockwise for Portrait, Reverse
+ * Portrait and Portrait 90, clockwise for Landscape, Reverse Landscape and Landscape 90) and its
+ * longer axis is divided, numbered from the origin. The PGP offset is measured from the partition
+ * origin, the page orientation from the (turned) Xm axis. Cut-sheet media; continuous forms are
+ * partitioned the same way here.
+ * @param {{mediumSize: {width: number, height: number}|null, mediumOrientation?: number}} map Medium map.
+ * @param {number} n Partitions per side.
+ * @param {number} partition Partition number (1-based).
+ * @param {{x: number, y: number, rotation?: number}} group PGP repeating group.
+ * @returns {{x: number, y: number, rotation: number, partitionOrigin: {x: number, y: number}}}
+ *   Page origin and rotation on the sheet side, and the partition origin there.
+ */
+export function partitionPlacement(map, n, partition, group) {
+  const W = map.mediumSize?.width ?? 0;
+  const H = map.mediumSize?.height ?? 0;
+  if (n <= 1 || !W || !H) {
+    return { x: group.x, y: group.y, rotation: group.rotation ?? 0, partitionOrigin: { x: 0, y: 0 } };
+  }
+  const turned = n === 2 || n === 3;
+  // Frame of the partitions: the medium presentation space, or for 2-up and 3-up the space
+  // turned by 90° (its Xm extent is then the medium's height).
+  const fw = turned ? H : W;
+  const fh = turned ? W : H;
+  let px = 0;
+  let py = 0;
+  if (n === 4) {
+    px = ((partition - 1) % 2) * (fw / 2);
+    py = Math.floor((partition - 1) / 2) * (fh / 2);
+  } else if (fw >= fh) {
+    px = (partition - 1) * (fw / n);
+  } else {
+    py = (partition - 1) * (fh / n);
+  }
+  const ccw = [0x00, 0x02, 0x04].includes(map.mediumOrientation ?? 0);
+  const toSheet = (xm, ym) => (!turned ? [xm, ym] : ccw ? [ym, H - xm] : [W - ym, xm]);
+  const [x, y] = toSheet(px + group.x, py + group.y);
+  const [ox, oy] = toSheet(px, py);
+  const frameTurn = !turned ? 0 : ccw ? 270 : 90;
+  return { x, y, rotation: (frameTurn + (group.rotation ?? 0)) % 360, partitionOrigin: { x: ox, y: oy } };
+}
+
+/**
  * Builds the sheet model of a document.
  * @param {number} pageCount Number of pages.
  * @param {(string|null)[]} mapNameByPage Medium map name invoked before each page (index 0 = page 1),
@@ -173,7 +250,8 @@ export function buildSheetModel(pageCount, mapNameByPage, newSheetBefore, formde
     const perSide = Math.max(1, map.nUp);
     const forced = forceDuplex && map.duplex === 'simplex';
     const sides = map.duplex === 'simplex' && !forced ? 1 : 2;
-    const capacity = perSide * sides;
+    // With explicit N-up placement a sheet takes one page per repeating group.
+    const capacity = perSide > 1 && isExplicit(map) ? map.pagePositions.length : perSide * sides;
     const continues = current && slot < capacity && (forced
       ? current.forced && current.perSide === perSide
       : !newSheetBefore.has(page) && current.map === map);

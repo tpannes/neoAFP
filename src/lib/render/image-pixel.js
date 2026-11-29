@@ -59,12 +59,17 @@ export function pixelOf(image, fx, fy) {
   const x = Math.min(image.width - 1, Math.max(0, Math.floor(fx * image.width)));
   const y = Math.min(image.height - 1, Math.max(0, Math.floor(fy * image.height)));
   if (image.bilevel) return { ink: bit(image.bilevel, x, y) };
-  const part = (image.parts ?? []).find((p) => x >= (p.x ?? 0) && y >= (p.y ?? 0) && x < (p.x ?? 0) + p.width && y < (p.y ?? 0) + p.height);
+  // A tile with RELRES 2 covers twice its size in presentation space points (IOCA "Tile Size").
+  const part = (image.parts ?? []).find((p) => x >= (p.x ?? 0) && y >= (p.y ?? 0)
+    && x < (p.x ?? 0) + p.width * (p.relres ?? 1) && y < (p.y ?? 0) + p.height * (p.relres ?? 1));
   if (!part) return null;
-  const px = x - (part.x ?? 0);
-  const py = y - (part.y ?? 0);
-  // Pels outside the transparency mask are not drawn: the image leaves the paper there.
-  if (part.mask && (px >= part.mask.width || py >= part.mask.height || !bit(part.mask, px, py))) return { ink: false };
+  const mx = x - (part.x ?? 0);
+  const my = y - (part.y ?? 0);
+  // Pels outside the transparency mask are not drawn: the image leaves the paper there. The
+  // mask has the presentation space resolution.
+  if (part.mask && (mx >= part.mask.width || my >= part.mask.height || !bit(part.mask, mx, my))) return { ink: false };
+  const px = Math.floor(mx / (part.relres ?? 1));
+  const py = Math.floor(my / (part.relres ?? 1));
   if (part.bilevel) return { ink: bit(part.bilevel, px, py) };
   if (!part.rgba) return null;
   const i = py * part.width + px;

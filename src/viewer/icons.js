@@ -120,7 +120,7 @@ const ICONS = {
 const KIND_ICONS = {
   printFile: ['printFile', 'container'], document: ['document', 'container'], pageGroup: ['pageGroup', 'container'],
   page: ['page', 'page'], environmentGroup: ['environment', 'env'], objectEnvironmentGroup: ['environment', 'env'],
-  documentEnvironmentGroup: ['environment', 'env'], documentIndex: ['tle', 'meta'], resourceGroup: ['resourceGroup', 'resource'],
+  documentEnvironmentGroup: ['environment', 'env'], resourceEnvironmentGroup: ['environment', 'env'], documentIndex: ['tle', 'meta'], resourceGroup: ['resourceGroup', 'resource'],
   resource: ['resource', 'resource'], pageSegment: ['pageSegment', 'resource'], overlay: ['overlay', 'resource'],
   text: ['text', 'object'], image: ['image', 'object'], imImage: ['image', 'object'], graphics: ['graphics', 'object'],
   barcode: ['barcode', 'object'], objectContainer: ['objectContainer', 'object'], formDefinition: ['formDefinition', 'resource'],
