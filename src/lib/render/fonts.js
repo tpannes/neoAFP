@@ -26,6 +26,8 @@ const DEFAULT_SIZE = 200;
  * @property {string} [codePage] Code page name.
  * @property {number} [rotation] Character rotation in degrees.
  * @property {number|null} [height] Font size in 1/1440 inch (outline fonts).
+ * @property {number} [width] Horizontal font size in 1/1440 inch (MCF X'5D' or X'1F' FtWidth):
+ *   outline characters are stretched by width / height (anamorphic scaling).
  * @property {{name: string, height: number|null}} [dataObject] TrueType/OpenType font reference.
  */
 
@@ -140,6 +142,7 @@ export class FontManager {
     if (spec.dataObject) return this.#trueType(spec, missing);
     let { characterSet, codePage } = spec;
     let size = spec.height ?? null;
+    let width = spec.height ? (spec.width ?? null) : null;
     let adjust = null;
     const label = spec.codedFont || characterSet || '?';
     if (spec.codedFont) {
@@ -154,7 +157,11 @@ export class FontManager {
         codePage ||= cf.parts[0].cpName;
         // The Metric Adjustment triplet applies only when the CFI's specified size is used (FOCA X'79').
         if (!size && specifiedSize(cf.parts[0].verticalSize)) adjust = cf.metricAdjustment ?? null;
-        size ||= specifiedSize(cf.parts[0].verticalSize); // CFI size, 1/20 pt = 1/1440 in (FOCA)
+        if (!size && specifiedSize(cf.parts[0].verticalSize)) {
+          // CFI size, 1/20 pt = 1/1440 in, and its horizontal scale factor (FOCA; 0 = uniform).
+          size = specifiedSize(cf.parts[0].verticalSize);
+          width = spec.width ?? (cf.parts[0].horizontalScale || null);
+        }
       } else if (!cf) {
         this.#missing(spec.codedFont, 'codedFont', missing);
       }
@@ -167,7 +174,9 @@ export class FontManager {
     if (!fcs || !cp) return this.#substitute(spec, cp, fcs, size, label, codePage);
     if (fcs.technology === 'raster') return this.#afpFont(spec, cp, fcs, 1440 / (fcs.unitsPerInch || 240), 'raster', null);
     const em = size ?? (fcs.nominalPointSize ? fcs.nominalPointSize * 2 : DEFAULT_SIZE);
-    return this.#afpFont(spec, cp, fcs, em / fcs.unitsPerEm, 'outline', em, adjust);
+    // Anamorphic scaling (MO:DCA X'5D'): characters stretched by horizontal / vertical size.
+    const stretch = size && width && width !== size ? width / size : 1;
+    return this.#afpFont(spec, cp, fcs, em / fcs.unitsPerEm, 'outline', em, adjust, stretch);
   }
 
   /**
@@ -192,9 +201,10 @@ export class FontManager {
    * @param {number|null} size Em size in page units (outline fonts).
    * @param {{hInc: number, vInc: number, hBase: number, vBase: number}|null} [adjust] Metric
    *   Adjustment of the coded font (outline fonts at the CFI size).
+   * @param {number} [stretch] Horizontal stretch of the characters (anamorphic outline fonts).
    * @returns {object} Font handle.
    */
-  #afpFont(spec, cp, fcs, scale, kind, size, adjust = null) {
+  #afpFont(spec, cp, fcs, scale, kind, size, adjust = null, stretch = 1) {
     const rotation = spec.rotation ?? 0;
     const horizontal = rotation === 0 || rotation === 180;
     // Uniform increment: every character gets this increment (its C-space absorbs the change);
@@ -213,7 +223,7 @@ export class FontManager {
       metrics,
       scale,
       descriptor: { kind, resolution: fcs.unitsPerInch || null, size, charRotation: rotation, name: fcs.name,
-        typeface: fcs.typeface, technology: fcs.technology },
+        typeface: fcs.typeface, technology: fcs.technology, ...(stretch !== 1 ? { stretch } : {}) },
       baselineIncrement: (orient.baselineInc || (fcs.positions[0]?.maxAscender ?? 0) * 1.2) * scale,
       ...(baseAdjust ? { baselineShift: -baseAdjust } : {}),
       underscore: { position: (position.underscorePosition ?? 2) * scale, width: Math.max(1, (position.underscoreWidth ?? 1)) * scale },
@@ -222,7 +232,10 @@ export class FontManager {
         const entry = cp.map.get(code);
         const gcgid = entry?.gcgid ?? cp.defaultGcgid;
         const m = metrics.get(gcgid) ?? fallback;
-        const advance = uniform || (m ? m.inc * scale : (orient.spaceInc ?? 0) * scale);
+        // Stretching widens the character increments of horizontal text (rotation 0° and 180°);
+        // vertical text keeps its increments, they run along the character height.
+        const along = horizontal ? stretch : 1;
+        const advance = uniform || (m ? m.inc * scale * along : (orient.spaceInc ?? 0) * scale * along);
         const id = kind === 'outline' ? (fcs.nameMap.get(gcgid) ?? gcgid) : gcgid;
         const unicode = (entry ? entry.unicode : cp.defaultUnicode) ?? gcgidToUnicode(gcgid) ?? '';
         return { id, gcgid, unicode, advance, ...codePageFlags(cp, entry, code) };

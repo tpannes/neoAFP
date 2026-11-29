@@ -604,16 +604,17 @@ export class Workspace {
 
   /**
    * Returns the pixels of an image item for the viewer.
-   * @param {string} imageRef Reference from an image item ("<fileId>:<row>").
+   * @param {string} imageRef Reference from an image item ("<fileId>:<row>", for a later image
+   *   of a multi-page TIFF "<fileId>:<row>:<page>").
    * @returns {Promise<{width: number, height: number, bilevel?: object, rgba?: Uint8ClampedArray,
    *   jpegBytes?: Uint8Array}>} Pixels: 1-bit rows (bilevel), RGBA, or JPEG data to decode.
    */
   async getImagePixels(imageRef) {
-    const [fileId, rowText] = String(imageRef).split(':');
+    const [fileId, rowText, pageText] = String(imageRef).split(':');
     const file = this.getFileRecord(fileId);
     const row = Number(rowText);
     if (file.index?.id[row] === BEGIN_IM_IMAGE) return imImagePixels(file, row);
-    if (file.index?.id[row] === BEGIN_OBJECT_CONTAINER) return containerPixels(file, row);
+    if (file.index?.id[row] === BEGIN_OBJECT_CONTAINER) return containerPixels(file, row, Number(pageText) || 1);
     if (file.index?.id[row] === BEGIN_IMAGE_OBJECT) {
       const image = await readIocaImage(file, row);
       return { width: image.width, height: image.height, tiles: image.parts };

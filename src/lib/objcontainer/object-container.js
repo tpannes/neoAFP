@@ -12,10 +12,10 @@
 import { collectFields, concat, fieldData, childRows } from '../modca/access.js';
 import { u, toPageUnits } from '../modca/bytes.js';
 import { decodeIOB, decodeBeginName, readCommonTriplets } from '../modca/structures.js';
-import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor, specifiedColor } from '../render/page-renderer.js';
+import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor, specifiedColor, encryptionOf, encryptedItems } from '../render/page-renderer.js';
 import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
-import { isFontOid, OID_METADATA } from './object-types.js';
+import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT } from './object-types.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
 import { colorSpecField } from '../render/color-spec.js';
@@ -138,7 +138,7 @@ export function pdfPageSize(d) {
  * @param {{x: number, y: number, width: number|null, height: number|null, contentX: number,
  *   contentY: number, mappingOption: number|null, rotation: number}} area Object area (page units, absolute).
  * @param {{file: object, row: number}} source Field that placed the object (for links and messages).
- * @param {number} pdfPage PDF page to show (1-based).
+ * @param {number} pdfPage PDF page or TIFF image to show (1-based).
  * @param {{x: number, y: number}|null} [resolution] Image Resolution (X'9A') of the including IOB, in dpi.
  * @param {{color: string, spec: object|null}|null} [defaultColor] Color Specification (X'4E') of the
  *   including IOB.
@@ -158,10 +158,14 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
     const w = size ? size.width * 20 : (area.width ?? 12240);
     const h = size ? size.height * 20 : (area.height ?? 15840);
     const place = placeInArea(area, w, h);
-    return [{ type: 'pdf', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, pageNumber: pdfPage, ...base }];
+    // "PDF with Transparency" types: only what the page draws is foreground, the page itself is
+    // transparent (MO:DCA registry); other PDF objects are drawn on an opaque white page.
+    const transparent = c.oid === OID_PDF_TRANSPARENT || c.oid === OID_PDF_MULTIPAGE_TRANSPARENT;
+    return [{ type: 'pdf', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, pageNumber: pdfPage, ...(transparent ? { transparent } : {}), ...base }];
   }
   if (c.format === 'jpeg' || c.format === 'png' || c.format === 'gif' || c.format === 'tiff') {
-    const hdr = c.format === 'tiff' ? readTiff(c.bytes) : imageHeader(c.bytes, c.format);
+    // Multi-page TIFF: the Object Offset triplet X'5A' on the IOB selects the image (as for PDF).
+    const hdr = c.format === 'tiff' ? readTiff(c.bytes, pdfPage) : imageHeader(c.bytes, c.format);
     if (!hdr || !hdr.width) return unsupported(`${c.format.toUpperCase()} image could not be read`);
     if (hdr.error && !hdr.bilevel && !hdr.rgba) return unsupported(hdr.error);
     // Image resolution: the Image Resolution triplet X'9A' on the IOB, else on the container's
@@ -176,7 +180,7 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
     const pixelSpace = imagePixelSpace(c.bytes, c.format);
     const color = defaultColor ?? await containerColor(file, row);
     const tint = color && (hdr.bilevel ? { imageColor: color.color } : pixelSpace === 'gray' ? { grayTint: color.color } : null);
-    return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, imageRef: `${file.id}:${row}`, colorSpace: c.format, pixelSpace,
+    return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, imageRef: `${file.id}:${row}${c.format === 'tiff' && pdfPage > 1 ? `:${pdfPage}` : ''}`, colorSpace: c.format, pixelSpace,
       ...(tint ? { ...tint, ...colorSpecField(color.spec) } : {}), ...base }];
   }
   if (c.format === 'jpeg2000') {
@@ -278,6 +282,8 @@ async function renderIncludeObject(r, file, row, env, origin) {
   // Without a Mapping Option triplet on the IOB, the object's own mapping applies (MO:DCA IOB semantics).
   area.mappingOption ??= (await readObjectArea(target, entry.beginRow, env))?.mappingOption ?? null;
   if (type === 'objectContainer') {
+    const enc = encryptionOf(await fieldData(target, entry.beginRow));
+    if (enc) return encryptedItems(r, target, entry.beginRow, env, origin, area, enc);
     return renderContainerContent(r, target, entry.beginRow, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, iob.pdfPage ?? 1,
       iob.imageResolution ?? null, area.defaultColor);
   }
@@ -297,12 +303,13 @@ registerObjectRenderer(IOB, renderIncludeObject);
  * Returns the pixels or encoded bytes of an image in an object container for the viewer.
  * @param {object} file File record.
  * @param {number} row Row of Begin Object Container.
+ * @param {number} [page] TIFF image (multi-page TIFF), starting at 1.
  * @returns {Promise<object>} `{ encodedBytes, mimeType }` (JPEG/PNG/GIF) or decoded TIFF pixels.
  */
-export async function containerPixels(file, row) {
+export async function containerPixels(file, row, page = 1) {
   const c = await readContainer(file, row);
   if (c.format === 'tiff') {
-    const t = readTiff(c.bytes);
+    const t = readTiff(c.bytes, page);
     return { width: t.width, height: t.height, bilevel: t.bilevel, rgba: t.rgba };
   }
   return { encodedBytes: c.bytes, mimeType: `image/${c.format}` };

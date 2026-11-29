@@ -12,7 +12,7 @@
  */
 
 import { fieldData, childRows } from '../modca/access.js';
-import { decodeBeginName } from '../modca/structures.js';
+import { decodeBeginName, encryptionOf } from '../modca/structures.js';
 import { parseTriplets } from '../modca/registry/triplets.js';
 import { readContainer, containerFormat } from '../objcontainer/object-container.js';
 import { loadCodePage, decode } from '../codepages/index.js';
@@ -66,17 +66,19 @@ const IMAGE_FORMATS = new Set(['jpeg', 'png', 'tiff']);
  * Describes one object container: name, resource name, OID and data format.
  * @param {object} file File record.
  * @param {number} row Row of its Begin Object Container.
- * @returns {Promise<{row: number, name: string, resourceName: string, oid: string|null, format: string}>}
- *   The container (the format is recognized from the first data field).
+ * @returns {Promise<{row: number, name: string, resourceName: string, oid: string|null, format: string,
+ *   encryption: object|null}>} The container (the format is recognized from the first data field;
+ *   encryption from the Encrypted Object triplet, see encryptionOf).
  */
 async function containerAt(file, row) {
   const { index } = file;
-  const begin = decodeBeginName(await fieldData(file, row), 8);
+  const data = await fieldData(file, row);
+  const begin = decodeBeginName(data, 8);
   const parent = index.parent[row];
   const resourceName = parent >= 0 && index.id[parent] === BRS ? await beginName(file, parent) : begin.name;
   const first = childRows(index, row).find((r) => index.id[r] === OCD);
   const head = first === undefined ? new Uint8Array(0) : await fieldData(file, first);
-  return { row, name: begin.name, resourceName, oid: begin.oid, format: containerFormat(head, begin.oid) };
+  return { row, name: begin.name, resourceName, oid: begin.oid, format: containerFormat(head, begin.oid), encryption: encryptionOf(data) };
 }
 
 /**
@@ -157,7 +159,12 @@ async function embeddedXmp(d, format) {
 async function containerXmp(file, c, report) {
   const fail = (reason) => report({ severity: 'warning', code: 'decodeFailed', fileId: file.id, offset: file.index.offset[c.row], params: { file: file.path, reason } });
   let entry = null;
-  if (c.oid === OID_METADATA) {
+  if (c.oid === OID_METADATA && c.encryption) {
+    // Encrypted Metadata Object: not decrypted; its alternate text (X'EA') is shown instead.
+    const owner = await metadataOwner(file, c.row);
+    entry = { ...owner, name: c.name, source: 'metadataObject', format: null, compression: null, rawText: '', properties: [],
+      encrypted: true, alternateText: c.encryption.alternate?.text || null };
+  } else if (c.oid === OID_METADATA) {
     const owner = await metadataOwner(file, c.row);
     try {
       const mo = await readMetadataObject((await readContainer(file, c.row)).bytes);
@@ -167,7 +174,7 @@ async function containerXmp(file, c, report) {
       fail(`metadata object: ${e.message}`);
       entry = { ...owner, name: c.name, source: 'metadataObject', format: null, compression: null, rawText: '', properties: [] };
     }
-  } else if (IMAGE_FORMATS.has(c.format) || c.format === 'pdf') {
+  } else if (!c.encryption && (IMAGE_FORMATS.has(c.format) || c.format === 'pdf')) {
     const text = await embeddedXmp((await readContainer(file, c.row)).bytes, c.format);
     if (text !== null) {
       entry = {

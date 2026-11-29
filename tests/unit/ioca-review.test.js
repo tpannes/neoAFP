@@ -90,3 +90,19 @@ test('replicate and trim repeats the image over the object area, clipped to it',
   assert.deepEqual(items.map((i) => [i.rect.x, i.rect.y]), [[100, 200], [500, 200], [900, 200], [100, 500], [500, 500], [900, 500]]);
   assert.deepEqual(items[5].clip, { x: 100, y: 200, width: 1000, height: 500 });
 });
+
+test('IDE sizes other than 8 bits, subtractive and Gray-coded IDEs (T369)', async () => {
+  const { parseIoca, decodePart, unpackIdes } = await import('../../src/lib/ioca/ioca.js');
+  // 4 × 1 image, 4 bits per IDE, no IDE Structure: grayscale 0, 5, 10, 15 → 0, 85, 170, 255.
+  const seg = (ideSize, structure, data) => Uint8Array.from([0x70, 0x00, 0x91, 0x01, 0xff, 0x94, 0x09, 0x00, 0x09, 0x60, 0x09, 0x60, 0, 4, 0, 1,
+    0x95, 0x02, 0x03, 0x01, 0x96, 0x01, ideSize, ...structure, 0xfe, 0x92, 0, data.length, ...data, 0x93, 0x00, 0x71, 0x00]);
+  const gray = (part) => [0, 1, 2, 3].map((i) => part.rgba[i * 4]);
+  assert.deepEqual(gray(decodePart(parseIoca(seg(4, [], [0x05, 0xaf])).parts[0])), [0, 85, 170, 255]);
+  // Subtractive YCbCr with only SIZE1: 0 is white.
+  const sub = [0x9b, 0x06, 0x80, 0x12, 0, 0, 0, 4];
+  assert.deepEqual(gray(decodePart(parseIoca(seg(4, sub, [0x05, 0xaf])).parts[0])), [255, 170, 85, 0]);
+  // 8-bit YCbCr with only SIZE1 is grayscale, not three components.
+  assert.deepEqual(gray(decodePart(parseIoca(seg(8, [0x9b, 0x06, 0x00, 0x12, 0, 0, 0, 8], [1, 2, 3, 4])).parts[0])), [1, 2, 3, 4]);
+  // Gray code B'0011' is 2, B'1000' is 15.
+  assert.deepEqual([...unpackIdes(Uint8Array.of(0x38), 2, 1, 4, [4], true)[0]], [34, 255]);
+});

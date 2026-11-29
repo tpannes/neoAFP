@@ -148,7 +148,7 @@ export function rotationFromName(name) {
  * character set and code page, with local id, rotation and font size.
  * @param {Uint8Array} d Field data.
  * @returns {{localId: number, codedFont: string, codePage: string, characterSet: string,
- *   rotation: number, height: number|null}[]} Font mappings.
+ *   rotation: number, height: number|null, width: number|null}[]} Font mappings.
  */
 export function decodeMCF2(d) {
   const out = [];
@@ -163,6 +163,9 @@ export function decodeMCF2(d) {
       characterSet: t.names[FQN.CHARACTER_SET] ?? '',
       rotation: t.charRotation ?? 0,
       height: t.fontHeight || null,
+      // Horizontal size for anamorphic scaling: Font Horizontal Scale Factor X'5D', else FtWidth
+      // of the Font Descriptor Specification X'1F' (1440ths of an inch).
+      width: t.horizontalScale || t.fontWidth || null,
     });
     pos += len;
   }
@@ -317,4 +320,27 @@ export function decodeBeginName(d, tripletStart = 8) {
   let objectType = null;
   for (const { id, body } of triplets(d, tripletStart)) if (id === 0x21) objectType = body[0];
   return { name: ebcdicName(d), fullName: t.names[FQN.REPLACE_FIRST_GID] ?? null, objectType, oid: t.oid ?? null };
+}
+
+/**
+ * Reads the encryption triplets of a Begin field: Encrypted Object X'E0' and Encrypted Alternate
+ * X'EA' (failure indications: outline, shading, icon, alternate text in UTF-16BE).
+ * @param {Uint8Array} d Begin field data (triplets from byte 8).
+ * @returns {{method: number, alternate: {outline: boolean, shade: boolean, icon: boolean, text: string}|null}|null}
+ *   Encryption, or null for a plain object.
+ */
+export function encryptionOf(d) {
+  let method = null;
+  let alternate = null;
+  for (const { id, body } of triplets(d, 8)) {
+    if (id === 0xe0) method = body[4] ?? 0;
+    else if (id === 0xea && body.length >= 4) {
+      const flags = body[2];
+      const len = Math.min(body[3], body.length - 4) & ~1;
+      let text = '';
+      for (let i = 4; i + 1 < 4 + len; i += 2) text += String.fromCharCode((body[i] << 8) | body[i + 1]);
+      alternate = { outline: (flags & 0x80) !== 0, shade: (flags & 0x40) !== 0, icon: (flags & 0x20) !== 0, text };
+    }
+  }
+  return method === null ? null : { method, alternate };
 }

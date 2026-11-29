@@ -39,6 +39,7 @@ import { readContainer, containerFormat, imageHeader, pdfPageSize } from '../obj
 import { COMPRESSIONS, selfDefiningFields } from '../ioca/ioca.js';
 import { parseIccProfile, embeddedProfile } from '../meta/icc.js';
 import { parseCmr } from '../meta/cmr.js';
+import { manufacturerText } from '../meta/companies.js';
 import { sizeClass } from './size-class.js';
 import { iocaColorModel, imageColorModel, iccColorModel } from './color-model.js';
 import { sourceText, FONT_TYPES_ORDER } from './filter.js';
@@ -318,6 +319,8 @@ async function describeContent(r, file, row) {
       r.encoding = c ? `CMR ${c.cmrType}` : 'CMR';
       r.colorProfile = c?.iccProfile?.description ?? null;
       r.colorModels = models(iccColorModel(c?.iccProfile?.colorSpace));
+      // Manufacturer abbreviation of the CMR name with its company (AFPC Company Abbreviation Registry).
+      r.manufacturer = manufacturerText(c?.fields.find((f) => f.name === 'ManufacturerName')?.value);
       return;
     }
     if (info.oid === OID_METADATA) {

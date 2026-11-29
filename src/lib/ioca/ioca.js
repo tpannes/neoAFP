@@ -108,7 +108,7 @@ export function selfDefiningFields(d) {
  */
 export function parseIoca(segment) {
   const image = { width: 0, height: 0, xRes: 0, yRes: 0, parts: [] };
-  const defaults = { compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null };
+  const defaults = { compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null, structure: null };
   const newPart = (base) => ({ x: 0, y: 0, width: image.width, height: image.height, ...base, data: [], bandData: new Map(), mask: null });
   let current = null;
   let mask = null;
@@ -136,7 +136,11 @@ export function parseIoca(segment) {
       }
       case 0x96: if (target) target.ideSize = body[0]; else state.ideSize = body[0]; break;
       case 0x98: { const bands = [...body.subarray(1, 1 + body[0])]; if (target) target.bands = bands; else state.bands = bands; break; }
-      case 0x9b: { const space = FORMATS[body[1]] ?? null; if (target) target.space = space; else state.space = space; break; }
+      case 0x9b: { // IDE Structure: FLAGS (ASFLAG, GRAYCODE), FORMAT, 3 reserved, SIZE1–n
+        const st = { space: FORMATS[body[1]] ?? null, structure: { subtractive: (body[0] & 0x80) !== 0, grayCode: (body[0] & 0x40) !== 0, sizes: [...body.subarray(5)] } };
+        Object.assign(target ?? state, st);
+        break;
+      }
       case 0x8c: current = newPart(state); break;
       case 0x8d: if (current) image.parts.push(current); current = null; break;
       case 0xb5: if (current) { current.x = u(body, 0, 4); current.y = u(body, 4, 4); } break;
@@ -231,6 +235,66 @@ export function recordedSize(rowBits, height, recording) {
   if (recording === 0x03) return Math.ceil(rowBits / 32) * 4 * height;
   if (recording === 0x04) return Math.ceil((rowBits * height) / 8);
   return Math.ceil(rowBits / 8) * height;
+}
+
+/**
+ * Splits rows of IDEs of any size into one 8-bit plane per component (IOCA "IDE Size", "IDE
+ * Structure"): component m has SIZEm bits and its maximum 2^SIZEm − 1 becomes 255. With Gray
+ * coding the whole IDE is Gray-coded and is turned back into binary first.
+ * @param {Uint8Array} data RIDIC rows, each padded to a byte.
+ * @param {number} width Pels per row.
+ * @param {number} height Rows.
+ * @param {number} ideSize Bits per IDE.
+ * @param {number[]} sizes Bits of each component, in order (their sum at most ideSize).
+ * @param {boolean} grayCode Whether the IDEs are Gray-coded.
+ * @returns {Uint8Array[]} Planes.
+ */
+export function unpackIdes(data, width, height, ideSize, sizes, grayCode) {
+  const rowBits = Math.ceil(width * ideSize / 8) * 8;
+  const planes = sizes.map(() => new Uint8Array(width * height));
+  const read = (bit, len) => {
+    let v = 0;
+    for (let k = 0; k < len; k++) v = v * 2 + ((data[(bit + k) >> 3] >> (7 - ((bit + k) & 7))) & 1);
+    return v;
+  };
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const at = y * rowBits + x * ideSize;
+      const i = y * width + x;
+      if (grayCode) {
+        let v = read(at, ideSize);
+        for (let shift = v >>> 1; shift; shift >>>= 1) v ^= shift;
+        let left = ideSize;
+        sizes.forEach((sz, c) => {
+          left -= sz;
+          if (sz) planes[c][i] = Math.round(((Math.floor(v / 2 ** left) % 2 ** sz) * 255) / (2 ** sz - 1));
+        });
+        continue;
+      }
+      let bit = at;
+      sizes.forEach((sz, c) => {
+        if (sz) planes[c][i] = Math.round((read(bit, sz) * 255) / (2 ** sz - 1));
+        bit += sz;
+      });
+    }
+  }
+  return planes;
+}
+
+/**
+ * Applies ASFLAG subtractive (IOCA "IDE Structure"): the minimum value is full intensity, so the
+ * values are inverted, for all components of gray, RGB and CMYK and for Y of YCbCr / YCrCb.
+ * @param {Uint8Array[]} planes Planes or one interleaved array (8 bits per component).
+ * @param {boolean} interleaved Whether planes[0] holds all components.
+ * @param {string} space Color space.
+ * @param {number} comps Components per pel.
+ * @returns {Uint8Array[]} Inverted planes (new arrays).
+ */
+export function subtractive(planes, interleaved, space, comps) {
+  if (space === 'lab') return planes;
+  const onlyY = space === 'ycbcr' || space === 'ycrcb';
+  if (!interleaved) return planes.map((pl, c) => (onlyY && c > 0 ? pl : pl.map((v) => 255 - v)));
+  return [planes[0].map((v, i) => (onlyY && i % comps > 0 ? v : 255 - v))];
 }
 
 /**
@@ -402,8 +466,7 @@ export function decodePart(p, { samples = false } = {}) {
     return out;
   }
   // Byte-stream compressions work on the recorded image; RECID and BITORDR apply here as well.
-  const decompress = (raw, size, samples) => {
-    const rowBits = size / p.height * 8;
+  const decompress = (raw, rowBits, samples) => {
     const out = decompressRecorded(inBitOrder(raw, p.bitOrder), recordedSize(rowBits, p.height, p.recording), samples);
     return out && toRidic(out, rowBits, p.height, p.recording);
   };
@@ -414,19 +477,40 @@ export function decodePart(p, { samples = false } = {}) {
     if (p.compression === 0x0c) return decodePackBits(data, size);
     return null;
   };
-  const space = p.space ?? (p.ideSize === 8 ? 'gray' : p.ideSize === 32 ? 'cmyk' : 'rgb');
+  // Without an IDE Structure the format is YCbCr with only Y given: grayscale (IOCA "IDE Structure");
+  // 24 and 32 bits are taken as RGB and CMYK.
+  // YCbCr or YCrCb with only SIZE1 is grayscale as well.
+  const onlyY = (p.space === 'ycbcr' || p.space === 'ycrcb') && p.structure && !p.structure.sizes.slice(1).some(Boolean);
+  const space = onlyY ? 'gray' : p.space ?? (p.ideSize === 32 ? 'cmyk' : p.ideSize === 24 ? 'rgb' : 'gray');
+  const comps = { gray: 1, cmyk: 4 }[space] ?? 3;
+  const sizes = p.structure?.sizes.filter((v, i) => v || i < comps).slice(0, comps) ?? [];
   let planes;
   let interleaved = false;
   if (p.bands) {
-    planes = [...p.bandData.keys()].sort((a, b) => a - b).map((k) => decompress(concat(p.bandData.get(k)), n, 1));
+    // One plane per band, each with its own number of bits per IDE.
+    const keys = [...p.bandData.keys()].sort((a, b) => a - b);
+    planes = keys.map((k, i) => {
+      const bits = p.bands[i] ?? 8;
+      const raw = decompress(concat(p.bandData.get(k)), p.width * bits, 1);
+      return raw && (bits === 8 ? raw : unpackIdes(raw, p.width, p.height, bits, [bits], false)[0]);
+    });
   } else {
-    planes = [decompress(p.data, n * Math.ceil(p.ideSize / 8), Math.ceil(p.ideSize / 8))];
-    interleaved = true;
+    const raw = decompress(p.data, p.width * p.ideSize, Math.ceil(p.ideSize / 8));
+    const plain = p.ideSize % 8 === 0 && !p.structure?.grayCode && (sizes.length === 0 || sizes.every((v) => v === 8));
+    if (!raw || plain) {
+      planes = [raw];
+      interleaved = true;
+    } else {
+      // IDEs of other sizes (e.g. 4-bit grayscale, FS11/FS14): each component scaled to 0–255.
+      const compSizes = sizes.length ? sizes : Array(comps).fill(p.ideSize / comps);
+      planes = unpackIdes(raw, p.width, p.height, p.ideSize, compSizes, p.structure?.grayCode ?? false);
+    }
   }
   if (planes.some((pl) => !pl)) {
     out.error = `compression ${COMPRESSIONS[p.compression] ?? `X'${p.compression.toString(16)}'`} not supported for color images`;
     return out;
   }
+  if (p.structure?.subtractive) planes = subtractive(planes, interleaved, space, p.bands ? planes.length : comps);
   const own = p.bands && p.bands.length === 1 ? 'gray' : space;
   out.rgba = toRgba({ width: p.width, height: p.height, space: own, planes, interleaved });
   if (samples) out.samples = { space: own, planes, interleaved };

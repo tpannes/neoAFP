@@ -12,9 +12,10 @@
 
 import { fieldData, childRows } from '../modca/access.js';
 import {
-  decodePGD, decodePTD, decodeMCF1, decodeMCF2, decodeMDR, decodeInclude, decodeOBP, decodeOBD,
+  decodePGD, decodePTD, decodeMCF1, decodeMCF2, decodeMDR, decodeInclude, decodeOBP, decodeOBD, decodeBeginName, encryptionOf,
 } from '../modca/structures.js';
 import { toPageUnits } from '../modca/bytes.js';
+import { OID_METADATA } from '../objcontainer/object-types.js';
 import { runPtoca, extendedColor, COLOR_OF_MEDIUM } from '../ptoca/ptoca.js';
 import { extendedColorSpec, colorSpecField } from './color-spec.js';
 import { findTestPrint } from './test-print.js';
@@ -40,7 +41,51 @@ const objectRenderers = new Map();
  * @returns {void}
  */
 export function registerObjectRenderer(beginId, renderer) {
-  objectRenderers.set(beginId, renderer);
+  objectRenderers.set(beginId, ENCRYPTABLE.has(beginId) ? unlessEncrypted(renderer) : renderer);
+}
+
+/** Begin fields of the data objects that can be encrypted: BBC, BGR, BIM, BPT, BOC (MO:DCA "Encrypted Data Objects"). */
+const ENCRYPTABLE = new Set([0xd3a8eb, 0xd3a8bb, 0xd3a8fb, 0xd3a89b, 0xd3a892]);
+export { encryptionOf };
+
+/**
+ * Wraps an object renderer: an encrypted object (neoAFP does not decrypt) is replaced by the
+ * failure indications its Encrypted Alternate triplet asks for, in the object area; without
+ * that triplet nothing is shown (MO:DCA triplet X'EA'). Either way a diagnostic says so.
+ * @param {Function} renderer Object renderer.
+ * @returns {Function} Renderer.
+ */
+function unlessEncrypted(renderer) {
+  return async (r, file, row, env, origin, areaOverride) => {
+    const enc = encryptionOf(await fieldData(file, row));
+    if (!enc) return renderer(r, file, row, env, origin, areaOverride);
+    return encryptedItems(r, file, row, env, origin, areaOverride, enc);
+  };
+}
+
+/**
+ * Builds the failure indication item of an encrypted object and reports it.
+ * @param {object} r Render context.
+ * @param {object} file File record.
+ * @param {number} row Begin field row.
+ * @param {object} env Environment.
+ * @param {{x: number, y: number}} origin Origin in page units.
+ * @param {object|null} areaOverride Object area from an Include Object.
+ * @param {{method: number, alternate: object|null}} enc Encryption (encryptionOf).
+ * @returns {Promise<object[]>} Render items.
+ */
+export async function encryptedItems(r, file, row, env, origin, areaOverride, enc) {
+  r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: file.index.offset[row],
+    params: { file: file.path, reason: 'encrypted object (decryption is not supported)' } });
+  // A Metadata Object is not presented: its alternate text is never shown (MO:DCA X'EA').
+  if (!enc.alternate || (file.index.id[row] === 0xd3a892 && decodeBeginName(await fieldData(file, row), 8).oid === OID_METADATA)) return [];
+  const area = await readObjectArea(file, row, env, areaOverride);
+  const rect = { x: origin.x + (area?.x ?? 0), y: origin.y + (area?.y ?? 0), width: area?.width ?? 1440, height: area?.height ?? 1440 };
+  const a = enc.alternate;
+  // No indication requested: the device chooses; neoAFP shows outline and icon.
+  const none = !a.outline && !a.shade && !a.icon && !a.text;
+  return [{ type: 'encrypted', rect, outline: a.outline || none, shade: a.shade, icon: a.icon || none, text: a.text || null,
+    sourceField: row, fileId: file.id, objectRef: `${file.id}:${row}` }];
 }
 
 /**
@@ -94,7 +139,7 @@ export async function readEnvironment(file, groupRow, inherit = null) {
     } else if (id === ID.MCF1 || id === ID.MCF2) {
       for (const m of id === ID.MCF1 ? decodeMCF1(d) : decodeMCF2(d)) {
         env.fonts.set(m.localId, { codedFont: m.codedFont, characterSet: m.characterSet, codePage: m.codePage,
-          rotation: m.rotation, height: m.height ?? null });
+          rotation: m.rotation, height: m.height ?? null, ...(m.width ? { width: m.width } : {}) });
       }
     } else if (id === ID.MDR) {
       for (const m of decodeMDR(d)) {
@@ -149,7 +194,8 @@ export async function readObjectFonts(file, objectRow, env) {
     if (id !== ID.MCF1 && id !== ID.MCF2) continue;
     const d = await fieldData(file, row);
     for (const m of id === ID.MCF1 ? decodeMCF1(d) : decodeMCF2(d)) {
-      fonts.set(m.localId, { codedFont: m.codedFont, characterSet: m.characterSet, codePage: m.codePage, rotation: m.rotation, height: m.height ?? null });
+      fonts.set(m.localId, { codedFont: m.codedFont, characterSet: m.characterSet, codePage: m.codePage, rotation: m.rotation, height: m.height ?? null,
+        ...(m.width ? { width: m.width } : {}) });
     }
   }
   return fonts;

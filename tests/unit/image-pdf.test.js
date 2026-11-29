@@ -155,3 +155,17 @@ test('a JBIG2 IOCA image becomes a transparent pdf item; its bytes are an image-
   assert.match(text, /\/Width 32 \/Height 8 \/ImageMask true/);
   assert.match(text, /\/Filter \/JBIG2Decode/);
 });
+
+test('PDF with Transparency object types keep the page transparent (T383)', async () => {
+  const pdfItem = async (lastArc) => {
+    const name = ebcdic('OC000001', 8);
+    const oid = lastArc ? triplet(0x10, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x06, 0x07, 0x2b, 0x12, 0x00, 0x04, 0x01, 0x01, lastArc, ...Array(7).fill(0)) : bytes();
+    const container = bytes(field(ID.BOC, bytes(name, oid)), oeg(1440, 960), field('D3A692', new Uint8Array(12)), field(ID.OCD, new TextEncoder().encode('%PDF-1.4\n%%EOF\n')), field(ID.EOC, name));
+    const ws = createWorkspace();
+    const [file] = await ws.addFiles([createBufferSource(documentOf('PDFDOC01', page('PAGE0001', container)), 'pdf.afp')], 'file');
+    return (await ws.getRenderModel(file.id, 1)).items.find((i) => i.type === 'pdf');
+  };
+  assert.equal((await pdfItem(49)).transparent, true);
+  assert.equal((await pdfItem(64)).transparent, true);
+  assert.equal((await pdfItem(null)).transparent, undefined);
+});

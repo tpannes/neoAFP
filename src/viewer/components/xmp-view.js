@@ -130,6 +130,11 @@ export function xmpBlock(packet, { owner = false } = {}) {
   ];
   for (const [key, value] of rows) if (value) dl.append(el('dt', t(key)), el('dd', value));
   box.append(dl);
+  if (packet.encrypted) {
+    box.append(el('p', t('xmp.encrypted'), 'detail-note'));
+    if (packet.alternateText) box.append(el('p', packet.alternateText));
+    return box;
+  }
   if (packet.properties.length) {
     const table = el('table', undefined, 'param-table xmp-properties');
     for (const p of packet.properties) {

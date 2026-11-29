@@ -170,6 +170,7 @@ export class CanvasRenderer {
       else if (item.type === 'rule') this.#rule(ctx, item);
       else if (item.type === 'path') await this.#path(ctx, item);
       else if (item.type === 'placeholder') this.#placeholder(ctx, item);
+      else if (item.type === 'encrypted') this.#encrypted(ctx, item);
       else if (itemRenderers.has(item.type)) await itemRenderers.get(item.type)(ctx, item, this);
     } catch {
       // One broken item must not stop the page.
@@ -226,7 +227,7 @@ export class CanvasRenderer {
         const k = font.size / o.unitsPerEm;
         ctx.save();
         ctx.translate(run.dx[i], 0);
-        ctx.scale(k, -k);
+        ctx.scale(k * (font.stretch ?? 1), -k); // stretch: anamorphic outline font (MCF X'5D')
         ctx.fill(o.path);
         ctx.restore();
       });
@@ -414,6 +415,57 @@ export class CanvasRenderer {
     if (!pattern) return 'rgba(0,0,0,0)';
     pattern.setTransform(new DOMMatrix(tile.matrix).scaleSelf(tile.width / w, tile.height / h));
     return pattern;
+  }
+
+  /**
+   * Draws the failure indications of an encrypted object (MO:DCA Encrypted Alternate X'EA'):
+   * outline, shading, a lock icon and the alternate text, fitted into the object area.
+   * @param {CanvasRenderingContext2D} ctx Context in page units.
+   * @param {object} e Encrypted item.
+   * @returns {void}
+   */
+  #encrypted(ctx, e) {
+    const { x, y, width, height } = e.rect;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(x, y, width, height);
+    ctx.clip();
+    if (e.shade) {
+      ctx.fillStyle = 'rgba(100, 116, 139, 0.25)';
+      ctx.fillRect(x, y, width, height);
+    }
+    if (e.outline) {
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = Math.max(4, Math.min(width, height) / 100);
+      ctx.strokeRect(x, y, width, height);
+    }
+    let textTop = y;
+    if (e.icon) {
+      // A padlock in the upper left corner, at most a third of the smaller side.
+      const s = Math.min(width, height) / 3;
+      const ix = x + s * 0.2;
+      const iy = y + s * 0.2;
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = s * 0.1;
+      ctx.beginPath();
+      ctx.arc(ix + s / 2, iy + s * 0.4, s * 0.25, Math.PI, 0);
+      ctx.stroke();
+      ctx.fillRect(ix + s * 0.15, iy + s * 0.4, s * 0.7, s * 0.55);
+      textTop = iy + s;
+    }
+    if (e.text) {
+      // As large as fits: one line, at most a quarter of the area height.
+      ctx.fillStyle = '#1e293b';
+      ctx.textBaseline = 'top';
+      let size = Math.min(height / 4, (height - (textTop - y)) * 0.8);
+      ctx.font = `${size}px sans-serif`;
+      const w = ctx.measureText(e.text).width;
+      if (w > width * 0.9) size *= (width * 0.9) / w;
+      ctx.font = `${size}px sans-serif`;
+      ctx.fillText(e.text, x + width * 0.05, Math.min(textTop + size * 0.2, y + height - size));
+    }
+    ctx.restore();
   }
 
   /**

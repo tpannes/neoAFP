@@ -369,6 +369,7 @@ export class ResourceFullscreen extends HTMLElement {
       ['resources.col.sizeClass', sizeClassLabel(r.sizeClass)], ['resources.col.fileSize', `${fileSizeText(r.fileSize)} (${r.fileSize})`],
       ['resources.col.resolution', r.resolution ? t('resource.dpi', { value: r.resolution }) : ''],
       ['resources.col.colorProfile', r.colorProfile ?? ''],
+      ...(r.type === 'colorManagementResource' ? [['fullscreen.manufacturer', r.manufacturer ?? '']] : []),
       ['resources.col.colorModel', (r.colorModels ?? []).map((m) => m.toUpperCase()).join(', ')], ['resources.col.encoding', r.encoding ?? ''],
       ['resources.filter.content', (r.contents ?? []).map((c) => t(`resources.content.${c}`)).join(', ')],
       ['resources.filter.font', (r.fonts ?? []).join(', ')],
