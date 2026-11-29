@@ -31,6 +31,8 @@ import { DEFAULT_MEDIUM_MAP } from './formdef.js';
  * @property {string|null} mediaType Media type.
  * @property {string[]} mediumOverlays Overlays on the front side (and on the back unless the back
  *   side names its own, `back.mediumOverlays`: the second MMC of a duplex copy subgroup pair).
+ * @property {string|null} mediumPfo Medium preprinted form overlay of the front side (back:
+ *   `back.mediumPfo`); applied last with formblend, it replaces the pages' PMC preprinted forms.
  * @property {{front: boolean, back: boolean}} constantForms Sides that show only medium overlays
  *   (MMC X'F9').
  * @property {{front: number[], back: number[]}} suppressions Active text suppression local IDs
@@ -86,10 +88,10 @@ export class SheetModel {
       front: { placements: [], orientation: 0 },
       back: sides === 2 ? {
         placements: [], orientation: map.duplex === 'tumble' ? 180 : 0,
-        ...(forced ? {} : { mediumOverlays: [...(map.backMediumOverlays ?? map.mediumOverlays)] }),
+        ...(forced ? {} : { mediumOverlays: [...(map.backMediumOverlays ?? map.mediumOverlays)], mediumPfo: map.backMediumPfo ?? map.mediumPfo ?? null }),
       } : null,
       mediumMap: map.name, duplex: map.duplex, inputBin: map.inputBin, outputBin: map.outputBin, mediaType: map.mediaType,
-      mediumOverlays: [...map.mediumOverlays], mediumSize: map.mediumSize, forced,
+      mediumOverlays: [...map.mediumOverlays], mediumPfo: map.mediumPfo ?? null, mediumSize: map.mediumSize, forced,
       copies: map.copies ?? 1, finishing: [...(map.finishing ?? [])], nUp: perSide,
       constantForms: { ...(map.constantForms ?? { front: false, back: false }) },
       suppressions: { front: [...(map.suppressions?.front ?? [])], back: [...(map.suppressions?.back ?? [])] },

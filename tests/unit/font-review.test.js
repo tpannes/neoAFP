@@ -57,3 +57,48 @@ test('TrueType text encodings: MDR triplets, UTF-8, UTF-16 surrogates, code page
   const [legacy] = decodeMDR(rg(fqn(0xde, 'FONT1'), dofd, fqn(0x85, 'T1V10273'), triplet(0x20, uint(697, 2), uint(273, 2))));
   assert.deepEqual(legacy.encoding, { cpgid: 273, codePageName: 'T1V10273', utf8: false });
 });
+
+test('code page flags: no presentation, no increment, variable space enable (T390)', async () => {
+  const { codePageFlags } = await import('../../src/lib/render/fonts.js');
+  const { runPtoca } = await import('../../src/lib/ptoca/ptoca.js');
+  const cp = { variableSpace: 0x40, useFlags: 0x08, defaultFlags: 0x20 };
+  assert.deepEqual(codePageFlags(cp, { flags: 0x40 }, 0xc1), { variableSpace: false, noPresentation: true });
+  assert.deepEqual(codePageFlags(cp, undefined, 0xff), { variableSpace: false, noIncrement: true });
+  assert.deepEqual(codePageFlags(cp, { flags: 0xff }, 0xc1), { variableSpace: false });
+  assert.equal(codePageFlags({ ...cp, useFlags: 0 }, { flags: 0 }, 0x40).variableSpace, false);
+  assert.equal(codePageFlags(cp, { flags: 0 }, 0x40).variableSpace, true);
+  const font = {
+    split: (b) => [...b].map((code) => ({ code })),
+    glyph: (code) => ({ id: code, unicode: String.fromCharCode(code), advance: 10, variableSpace: false,
+      ...(code === 0x42 ? { noPresentation: true } : {}), ...(code === 0x43 ? { noIncrement: true } : {}) }),
+    baselineIncrement: 240,
+  };
+  const [seg] = runPtoca([Uint8Array.of(0x41, 0x42, 0x43, 0x44)], { k: 1, font: () => font, report: () => {} }).segments;
+  assert.deepEqual(seg.glyphs.map((g) => [g.unicode, g.di]), [['A', 0], ['C', 20], ['D', 20]]);
+});
+
+test('Metric Adjustment triplet X\'79\' on the CFC is read in 1/1440 inch (T391)', async () => {
+  const { readCodedFont } = await import('../../src/lib/foca/coded-font.js');
+  // Unit base 10 inches, 2400 units (240 dpi): uniform increment 60 → 360, baseline 12 → 72.
+  const x79 = bytes(0x0f, 0x79, 0x00, uint(2400, 2), uint(2400, 2), uint(60, 2), uint(0, 2), uint(12, 2), uint(0, 2));
+  const cfi = bytes(ebcdic('CZH20000', 8), ebcdic('T1V10500', 8), uint(240, 2), uint(240, 2), uint(0, 4), 0x00);
+  const data = bytes(field('D3A88A', ebcdic('XZH20000', 8)), field('D3A78A', bytes(0x19, 0x01, x79)), field('D38C8A', cfi), field('D3A98A', ebcdic('XZH20000', 8)));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(data, 'cf.afp')], 'file');
+  const cf = await readCodedFont(ws.getFileRecord(f.id), 0);
+  assert.deepEqual(cf.metricAdjustment, { hInc: 360, vInc: 0, hBase: 72, vBase: 0 });
+});
+
+test('a missing code page is decoded by the CPGID in its name (T406)', async () => {
+  const { group, ID } = await import('../helpers/afp-builder.js');
+  const mcf1 = field('D3B18A', bytes(0x1e, 0, 0, 0, 0x01, 0x00, 0x00, 0x00, ebcdic('X0MISSIN', 8), ebcdic('T1V10273', 8), ebcdic('C0MISSIN', 8), uint(0, 2)));
+  const aeg = group(ID.BAG, 'AEG1', mcf1, field(ID.PGD, bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(12240, 3), uint(15840, 3), uint(0, 3))),
+    field(ID.PTD, bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(12240, 3), uint(15840, 3), uint(0, 2))));
+  // SCFL 1, AMB, AMI, then X'C0' (273: ä; 500: {).
+  const ptx = field(ID.PTX, bytes(0x2b, 0xd3, 0x03, 0xf1, 0x01, 0x04, 0xd3, uint(500, 2), 0x04, 0xc6, uint(100, 2), 0xc0));
+  const doc = bytes(field(ID.BDT, ebcdic('CPDOC', 8)), group(ID.BPG, 'PAGE0001', aeg, group(ID.BPT, 'TXT1', ptx)), field(ID.EDT, ebcdic('CPDOC', 8)));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(doc, 'cp.afp')], 'file');
+  const run = (await ws.getRenderModel(f.id, 1)).items.find((i) => i.type === 'glyphRun');
+  assert.equal(run.text, 'ä');
+});

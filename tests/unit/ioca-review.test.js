@@ -59,3 +59,34 @@ test('the IDD resolution, not the Image Size resolution, sizes the image on the 
   const item = model.items.find((i) => i.type === 'image');
   assert.equal(Math.round(item.rect.width), 1440);
 });
+
+test('bit order X\'01\' and the recording algorithms Bottom-to-Top and Unpadded RIDIC', () => {
+  // A 4 × 2 bilevel image: row 0 = 1000, row 1 = 0001 (RIDIC: X'80', X'10').
+  const part = (data, recording, bitOrder = 0) => decodePart({ x: 0, y: 0, width: 4, height: 2, compression: 0x03, recording, bitOrder,
+    ideSize: 1, bands: null, space: null, data: Uint8Array.from(data), bandData: new Map(), mask: null }).bilevel.bits;
+  assert.deepEqual([...part([0x80, 0x10], 0x01)], [0x80, 0x10]);
+  assert.deepEqual([...part([0x01, 0x08], 0x01, 1)], [0x80, 0x10]);
+  // Bottom-to-Top: rows from the bottom, each padded to 32 bits.
+  assert.deepEqual([...part([0x10, 0, 0, 0, 0x80, 0, 0, 0], 0x03)], [0x80, 0x10]);
+  // Unpadded RIDIC: 1000 0001 in one byte.
+  assert.deepEqual([...part([0x81], 0x04)], [0x80, 0x10]);
+});
+
+test('image sizes given as zero come from the JPEG frame header or the image', async () => {
+  const { fillUnknownSizes } = await import('../../src/lib/ioca/ioca.js');
+  const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0x00, 0x00, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x20, 0x00, 0x30, 0x03);
+  const img = { width: 0, height: 0, parts: [{ width: 0, height: 0, compression: 0x83, data: jpeg, bandData: new Map() }] };
+  fillUnknownSizes(img);
+  assert.deepEqual([img.parts[0].width, img.parts[0].height, img.width, img.height], [48, 32, 48, 32]);
+  const g4 = { width: 100, height: 50, parts: [{ width: 100, height: 0, compression: 0x82, data: new Uint8Array(0), bandData: new Map() }] };
+  fillUnknownSizes(g4);
+  assert.equal(g4.parts[0].height, 50);
+});
+
+test('replicate and trim repeats the image over the object area, clipped to it', async () => {
+  const { replicate } = await import('../../src/lib/ioca/ioca.js');
+  const items = replicate({ type: 'image', rect: { x: 100, y: 200, width: 400, height: 300 } }, { x: 100, y: 200, width: 1000, height: 500 });
+  assert.equal(items.length, 3 * 2);
+  assert.deepEqual(items.map((i) => [i.rect.x, i.rect.y]), [[100, 200], [500, 200], [900, 200], [100, 500], [500, 500], [900, 500]]);
+  assert.deepEqual(items[5].clip, { x: 100, y: 200, width: 1000, height: 500 });
+});

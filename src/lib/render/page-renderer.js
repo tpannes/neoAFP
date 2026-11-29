@@ -15,7 +15,7 @@ import {
   decodePGD, decodePTD, decodeMCF1, decodeMCF2, decodeMDR, decodeInclude, decodeOBP, decodeOBD,
 } from '../modca/structures.js';
 import { toPageUnits } from '../modca/bytes.js';
-import { runPtoca, extendedColor } from '../ptoca/ptoca.js';
+import { runPtoca, extendedColor, COLOR_OF_MEDIUM } from '../ptoca/ptoca.js';
 import { extendedColorSpec, colorSpecField } from './color-spec.js';
 import { findTestPrint } from './test-print.js';
 import { placeItems } from './transform.js';
@@ -25,7 +25,7 @@ const ID = {
   BAG: 0xd3a8c9, PGD: 0xd3a6af, PTD1: 0xd3a69b, PTD2: 0xd3b19b, MCF1: 0xd3b18a, MCF2: 0xd3ab8a,
   MDR: 0xd3abc3, BPT: 0xd3a89b, PTX: 0xd3ee9b, IPS: 0xd3af5f, IPO: 0xd3afd8, BII: 0xd3a87b,
   BIM: 0xd3a8fb, BGR: 0xd3a8bb, BBC: 0xd3a8eb, BOC: 0xd3a892, IOB: 0xd3afc3, BOG: 0xd3a8c7,
-  OBD: 0xd3a66b, OBP: 0xd3ac6b, IPG: 0xd3afaf,
+  OBD: 0xd3a66b, OBP: 0xd3ac6b, IPG: 0xd3afaf, BPG: 0xd3a8af, BMO: 0xd3a8df,
 };
 
 /** Object types whose renderers are added by later tasks; registered with registerObjectRenderer. */
@@ -87,6 +87,8 @@ export async function readEnvironment(file, groupRow, inherit = null) {
       env.width = pgd.width * env.kx;
       env.height = pgd.height * env.ky;
       env.missingDescriptor = !(pgd.width && pgd.height);
+      // X'4E' / X'70' after the fixed part (byte 15): the page or overlay is colored first.
+      env.fill = areaFill(d, 15);
     } else if (id === ID.PTD1 || id === ID.PTD2) {
       env.ptd = decodePTD(d, id === ID.PTD1 ? 1 : 2);
     } else if (id === ID.MCF1 || id === ID.MCF2) {
@@ -180,7 +182,7 @@ export async function readObjectArea(file, objectRow, env, override = null) {
     } else if (id === ID.OBD) {
       const data = await fieldData(file, row);
       const o = decodeOBD(data);
-      const found = areaColor(data);
+      const found = areaFill(data);
       area.color = found?.color ?? null;
       area.colorSpec = found?.spec ?? null;
       if (o.areaSize) {
@@ -206,27 +208,33 @@ export async function readObjectArea(file, objectRow, env, override = null) {
 }
 
 /**
- * Reads the object area color: a Color Specification triplet (X'4E') on the Object Area
- * Descriptor colors the whole object area before the object is presented (MO:DCA, Object Area
- * Descriptor). Its layout after length and identifier matches Set Extended Text Color.
- * @param {Uint8Array} d Object Area Descriptor data (triplets only).
+ * Reads how an area is colored before its content (MO:DCA OBD and PGD triplets; IPDS "Area
+ * Coloring Triplet Considerations"): a Color Specification X'4E' colors the whole area, a
+ * Presentation Space Reset Mixing X'70' with BgMxFlag B'1' resets it to color of medium; the
+ * triplets count in their order, so the last one wins (X'70' with B'0' leaves a preceding color).
+ * The X'4E' layout after length and identifier matches Set Extended Text Color.
+ * @param {Uint8Array} d Field data.
+ * @param {number} [start] Offset of the first triplet.
  * @returns {{color: string, spec: object|null}|null} Color as #rrggbb and as given, or null without one.
  */
-function areaColor(d) {
-  for (let p = 0; p + 2 <= d.length;) {
+export function areaFill(d, start = 0) {
+  let fill = null;
+  for (let p = start; p + 2 <= d.length;) {
     const len = d[p];
     if (len < 2 || p + len > d.length) break;
     if (d[p + 1] === 0x4e && len >= 13) {
       const color = extendedColor(d.subarray(p + 2, p + len));
-      return color && { color, spec: extendedColorSpec(d.subarray(p + 2, p + len)) };
+      if (color) fill = { color, spec: extendedColorSpec(d.subarray(p + 2, p + len)) };
+    } else if (d[p + 1] === 0x70 && len >= 3 && (d[p + 2] & 0x80)) {
+      fill = { color: COLOR_OF_MEDIUM, spec: { space: 'OCA', value: 'Color of medium' } };
     }
     p += len;
   }
-  return null;
+  return fill;
 }
 
 /**
- * Fills an object's area with its area color (see areaColor), turned with the area.
+ * Fills an object's area with its area color (see areaFill), turned with the area.
  * @param {object} file File record.
  * @param {number} row Begin row of the object.
  * @param {object} env Environment of the including page.
@@ -326,7 +334,8 @@ async function renderText(r, file, row, env, origin) {
   const items = [];
   for (const seg of segments) {
     const font = fonts.get(seg.lid) ?? defaultFont;
-    const [x, y] = textToPage(seg.i, seg.b, seg.iDeg, seg.bDeg, space);
+    // A coded font's Metric Adjustment moves its characters along the baseline axis (FOCA X'79').
+    const [x, y] = textToPage(seg.i, seg.b + (font.baselineShift ?? 0), seg.iDeg, seg.bDeg, space);
     // Extent of the run (for the "content outside the page" check, content-bounds.js): length
     // along the inline direction to the end of the last glyph, and an estimate of ascent and
     // descent from the font's baseline increment.
@@ -386,6 +395,13 @@ function throughInclude(items, file, row, included = null) {
 export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
   const { index } = file;
   const items = [];
+  if (env.fill && (index.id[groupRow] === ID.BPG || index.id[groupRow] === ID.BMO)) {
+    // A page or overlay colored by its Page Descriptor: the whole presentation space becomes
+    // foreground in that color before its data (MO:DCA PGD).
+    const { x, y } = origin;
+    items.push({ type: 'path', commands: [['M', x, y], ['L', x + env.width, y], ['L', x + env.width, y + env.height], ['L', x, y + env.height], ['Z']],
+      fill: env.fill.color, ...colorSpecField(env.fill.spec), stroke: null, lineWidth: 0, sourceField: groupRow, fileId: file.id });
+  }
   for (const row of childRows(index, groupRow)) {
     const id = index.id[row];
     try {

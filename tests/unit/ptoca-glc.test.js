@@ -33,3 +33,16 @@ test('a stand-alone UCT is drawn like TRN, prefix bytes included', () => {
   const standalone = bytes(0x2b, 0xd3, 16, 0x6a, 0x01, 0x00, uint(3, 2), 0x00, 0x00, 0x20, 0x20, 0, 0, 0, 0, uint(0, 2));
   assert.deepEqual(run(standalone, 0x2b, 0xd3, 0x41), [{ i: 100, text: '+ÓA' }]);
 });
+
+test('encrypted text (ENC) shows the alternate text of SEA once per run of ENCs (T396)', () => {
+  const sea = (...t) => bytes(0x2b, 0xd3, 6 + t.length, 0x9c, 0, 0, 0, 0, ...t);
+  const enc = bytes(0x2b, 0xd3, 9, 0x98, 0, 0, 0, 0, 0xaa, 0xbb, 0xcc);
+  const encEnc = bytes(0x2b, 0xd3, 9, 0x99, 0, 0, 0, 0, 0xaa, 0xbb, 0xcc, 9, 0x98, 0, 0, 0, 0, 0xdd, 0xee, 0xff);
+  const reasons = [];
+  const segs = (...data) => runPtoca([bytes(AMB(500), AMI(100), ...data)], { k: 1, font: () => FONT, report: (c, p) => reasons.push(p.reason) })
+    .segments.filter((s) => s.glyphs?.length).map((s) => s.glyphs.map((g) => g.unicode).join(''));
+  assert.deepEqual(segs(sea(0x58, 0x58), enc), ['XX']);
+  assert.deepEqual(segs(sea(0x58), encEnc), ['X']);
+  assert.deepEqual(segs(sea(0x58), sea(), enc), []);
+  assert.ok(reasons.some((r) => /ENC/.test(r)));
+});

@@ -89,3 +89,23 @@ test('a preprinted form overlay is drawn over the page by formblend (multiply), 
   assert.ok(pfo.every((i) => i.blend === 'multiply'));
   assert.ok(items.indexOf(pfo[0]) > items.findIndex((i) => !i.pmcOverlay));
 });
+
+test('MMC X\'D2\' names a medium preprinted form overlay for the sheet side', async () => {
+  const { buildSheets } = await import('../../src/lib/formdef/sheets.js');
+  assert.equal(readMmc(Uint8Array.of(0x01, 0xff, 0xd2, 0x03, 0xf4, 0x01)).mediumPfoId, 3);
+  const map = { name: 'M', duplex: 'normal', nUp: 1, pagePositions: [{ x: 0, y: 0, rotation: 0, side: 'front' }], mediumOverlays: [],
+    backMediumOverlays: null, mediumPfo: 'O1FORM', backMediumPfo: 'O1BACK', mediumSize: null, copies: 1, finishing: [] };
+  const [sheet] = buildSheets(2, [null, null], new Set(), { mediumMaps: new Map([['M', map]]), first: map }).sheets;
+  assert.deepEqual([sheet.mediumPfo, sheet.back.mediumPfo], ['O1FORM', 'O1BACK']);
+});
+
+test('UP3i Finishing Operation X\'8E\' is listed with the finishing operations (T408)', async () => {
+  const { readFinishing } = await import('../../src/lib/formdef/formdef.js');
+  // MFC header (4 bytes), then X'8E': Seqnum 1, reserved, type X'04' staple, parameter 1 (corner), edge X'02' top, count 1, axis offset 0.
+  const up3i = [17, 0x8e, 0x01, 0x00, 0x04, 0x00, 0x01, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0];
+  const punch = [13, 0x8e, 0x02, 0x00, 0x0a, 0xff, 0xff, 0x03, 0x02, 0, 0, 0, 0];
+  assert.deepEqual(readFinishing(Uint8Array.of(0, 0, 0, 0, ...up3i, ...punch)), [
+    { operation: 'cornerStaple', edge: 'top', count: 1, up3i: true },
+    { operation: 'punch', edge: 'left', count: 2, up3i: true },
+  ]);
+});

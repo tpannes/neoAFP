@@ -55,10 +55,22 @@ const FINISHING = {
 const EDGES = { 0x00: 'bottom', 0x01: 'right', 0x02: 'top', 0x03: 'left' };
 
 /**
+ * UP3I finishing operation types (UP3I Specification v1.20, "Form Finishing Operating Triplet",
+ * byte 4); staple/stitch and cut are named by their parameter (bytes 5–6) where it is specific.
+ */
+const UP3I_FINISHING = {
+  0x03: 'fold', 0x04: 'staple', 0x05: 'cut', 0x06: 'trim', 0x07: 'offset', 0x08: 'stack', 0x09: 'rotate',
+  0x0a: 'punch', 0x0b: 'bind', 0x0c: 'merge', 0x0d: 'banding', 0x0e: 'shrinkWrap', 0x0f: 'rewind',
+  0x10: 'print', 0x11: 'booklet', 0x12: 'table', 0xf0: 'specialHandling',
+};
+const UP3I_STAPLE = { 0x0001: 'cornerStaple', 0x0002: 'saddleStitchIn', 0x0003: 'saddleStitchOut', 0x0004: 'edgeStitch' };
+const UP3I_CUT = { 0x0001: 'separationCut', 0x0002: 'perforationCut', 0x0003: 'crossCut' };
+
+/**
  * Reads the finishing operations of a Medium Finishing Control.
  * @param {Uint8Array} d MFC data.
- * @returns {{operation: string, edge: string|null, count: number}[]} Operations (unknown types as
- *   "X'nn'").
+ * @returns {{operation: string, edge: string|null, count: number, up3i?: boolean}[]} Operations from
+ *   Finishing Operation X'85' and UP3i Finishing Operation X'8E' triplets (unknown types as "X'nn'").
  */
 export function readFinishing(d) {
   const out = [];
@@ -72,6 +84,20 @@ export function readFinishing(d) {
         edge: EDGES[d[pos + 5]] ?? null,
         count: d[pos + 6] ?? 0,
       });
+    } else if (d[pos + 1] === 0x8e && len >= 13) {
+      // UP3i Finishing Operation X'8E': Seqnum, reserved, then bytes 4–end of the UP3I Form
+      // Finishing Operating triplet: type, parameter (2), reference corner/edge, count, …
+      const type = d[pos + 4];
+      const param = u(d, pos + 5, 2);
+      if (type !== 0x00) {
+        const name = (type === 0x04 && UP3I_STAPLE[param]) || (type === 0x05 && UP3I_CUT[param]) || UP3I_FINISHING[type];
+        out.push({
+          operation: name ?? `X'${type.toString(16).toUpperCase().padStart(2, '0')}'`,
+          edge: EDGES[d[pos + 7] & 0x0f] && (d[pos + 7] & 0xf0) <= 0x10 ? EDGES[d[pos + 7] & 0x0f] : null,
+          count: d[pos + 8] ?? 0,
+          up3i: true,
+        });
+      }
     }
     pos += len;
   }
@@ -92,6 +118,8 @@ const DUPLEX = { 0x01: 'simplex', 0x02: 'normal', 0x03: 'tumble' };
  * @property {{x: number, y: number, rotation: number, side: 'front'|'back'}[]} pagePositions Page
  *   positions on the medium (page units).
  * @property {string[]} mediumOverlays Overlays printed on every sheet side.
+ * @property {string|null} mediumPfo Medium preprinted form overlay of the front side (MMC X'D2').
+ * @property {string|null} backMediumPfo The same for the back side (second MMC of a duplex pair).
  * @property {{width: number, height: number}|null} mediumSize Medium size in page units, if given.
  * @property {number} copies Number of copies (all copy groups together).
  * @property {{operation: string, edge: string|null, count: number}[]} finishing Finishing
@@ -198,7 +226,8 @@ async function readSettings(file, rows, base) {
  *   outputBin (X'90'/X'91'), nUp (X'FC'), overlayIds (X'F2'), suppressionIds (X'F3'),
  *   constantForms (X'F9' = X'01'), mediaTypeId (X'E8'/X'E9'), jog (X'D1' = X'01'), quality
  *   (X'F8'), perforationCut (X'A1'), separationCut (X'A2'), fixedInfo (X'A0'), setupId
- *   (X'B4'/X'B5'); null where not given.
+ *   (X'B4'/X'B5'), mediumPfoId (X'D2', medium preprinted form overlay; only the first counts);
+ *   null where not given.
  */
 export function readMmc(d) {
   const kw = [];
@@ -212,6 +241,7 @@ export function readMmc(d) {
     overlayIds: all(0xf2), suppressionIds: all(0xf3), constantForms: one(0xf9) === 0x01,
     mediaTypeId: pair(0xe8, 0xe9), jog: one(0xd1) === 0x01, quality: one(0xf8),
     perforationCut: one(0xa1) !== null, separationCut: one(0xa2) !== null, fixedInfo: one(0xa0), setupId: pair(0xb4, 0xb5),
+    mediumPfoId: one(0xd2),
   };
 }
 
@@ -327,6 +357,9 @@ export async function readFormDefinition(file, bfmRow) {
       nUp: st.nUp ?? 1,
       pagePositions: st.pagePositions.length ? st.pagePositions : [{ x: 0, y: 0, rotation: 0, side: 'front' }],
       mediumOverlays: overlaysOf(st, st.front),
+      // Medium preprinted form overlay (MMC X'D2', mapped by the MMO like medium overlays).
+      mediumPfo: st.front?.mediumPfoId ? (st.overlayMap.get(st.front.mediumPfoId) ?? null) : null,
+      backMediumPfo: st.back?.mediumPfoId ? (st.overlayMap.get(st.back.mediumPfoId) ?? null) : null,
       // Back side of a duplex copy: the second MMC of the copy subgroup pair.
       backMediumOverlays: st.back ? overlaysOf(st, st.back) : null,
       suppressions: { front: st.front?.suppressionIds ?? [], back: st.back?.suppressionIds ?? st.front?.suppressionIds ?? [] },
@@ -347,7 +380,7 @@ export async function readFormDefinition(file, bfmRow) {
 /** Medium map used when no form definition is available (spec edge case). */
 export const DEFAULT_MEDIUM_MAP = Object.freeze({
   name: null, duplex: 'simplex', inputBin: null, outputBin: null, mediaType: null, nUp: 1,
-  pagePositions: [{ x: 0, y: 0, rotation: 0, side: 'front' }], mediumOverlays: [], backMediumOverlays: null, mediumSize: null, copies: 1,
+  pagePositions: [{ x: 0, y: 0, rotation: 0, side: 'front' }], mediumOverlays: [], backMediumOverlays: null, mediumPfo: null, backMediumPfo: null, mediumSize: null, copies: 1,
   finishing: Object.freeze([]), suppressions: { front: [], back: [] }, constantForms: { front: false, back: false },
   controls: { jog: false, quality: null, perforationCut: false, separationCut: false, constantForms: false, setupId: null, inputFormat: null },
   pmcs: Object.freeze([]),

@@ -75,6 +75,19 @@ export const NAMED_COLORS = Object.freeze({
  */
 
 /**
+ * Joins two byte arrays.
+ * @param {Uint8Array} a First.
+ * @param {Uint8Array} b Second.
+ * @returns {Uint8Array} Both.
+ */
+function concatBytes(a, b) {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+}
+
+/**
  * Converts an extended color (Set Extended Text Color) to RGB.
  * @param {Uint8Array} d Control sequence data.
  * @returns {string|null} RGB color, or null if the color space is not supported.
@@ -210,7 +223,10 @@ export function runPtoca(parts, ctx) {
     if (st.suppressing !== null) ovsClose();
     for (const { code } of f.split(bytes)) {
       const g = f.glyph(code);
-      seg.glyphs.push({ id: g.id, unicode: g.unicode, code, di: st.i - seg.i });
+      // Code page flags (FOCA): a No Presentation character is not drawn, a No Increment
+      // character does not move the position (and gets no intercharacter adjustment).
+      if (!g.noPresentation) seg.glyphs.push({ id: g.id, unicode: g.unicode, code, di: st.i - seg.i });
+      if (g.noIncrement) continue;
       // Overstrike: spaces end the area when the bypass flags say so, other characters open one.
       const bypassed = st.ovs && st.ovs.bypass.space && (g.variableSpace || g.unicode === ' ');
       if (bypassed) ovsClose(); else ovsOpen();
@@ -289,6 +305,15 @@ export function runPtoca(parts, ctx) {
         break;
       }
       case 0xf8: break; // NOP
+      case 0x9c: // SEA: alternate text for encrypted data; consecutive SEAs of a chain are joined, LENGTH 6 resets
+        if (d.length <= 4) sea = null;
+        else sea = previous === 0x9c && sea ? concatBytes(sea, d.subarray(4)) : d.slice(4);
+        break;
+      case 0x98: // ENC: encrypted text, not decrypted here: the alternate text (SEA) is drawn once per run of ENCs
+        encrypted = true;
+        if (previous !== 0x98 && sea) text(sea);
+        break;
+      case 0x9a: break; // SKI: key information for ENC
       case 0x6c: glc = { advance: s(d, 0, 2) * k }; unknown.add(0x6d); break; // GLC (glyphs not drawn yet, T395)
       case 0x8a: case 0x8c: case 0x8e: break; // GIR, GAR, GOR: part of a GLC chain
       case 0x6a: break; // UCT: its code points are handled by the main loop
@@ -297,6 +322,12 @@ export function runPtoca(parts, ctx) {
   };
   /** Open Glyph Layout Control chain: the advance applied when the chain ends (PTOCA "GLC"). */
   let glc = null;
+  /** Alternate text for encrypted data (PTOCA "SEA"; modal, not an initial text condition). */
+  let sea = null;
+  /** Whether encrypted text (ENC) was met. */
+  let encrypted = false;
+  /** Type of the control sequence just before in the current chain (null after text or a new chain). */
+  let previous = null;
 
   for (const [n, data] of parts.entries()) {
     part = n;
@@ -309,6 +340,7 @@ export function runPtoca(parts, ctx) {
           text(data.subarray(textStart, pos));
           pos += 2;
           chained = true;
+          previous = null;
         } else {
           pos++;
           continue;
@@ -319,6 +351,7 @@ export function runPtoca(parts, ctx) {
       if (len < 2 || pos + len > data.length) break;
       const body = data.subarray(pos + 2, pos + len);
       control(type & 0xfe, body);
+      previous = type & 0xfe;
       pos += len;
       chained = (type & 0x01) === 1;
       textStart = pos;
@@ -342,5 +375,6 @@ export function runPtoca(parts, ctx) {
   }
   ovsClose(); // the end of the text object ends an overstrike field
   for (const type of unknown) ctx.report('unsupportedObject', { reason: `PTOCA control sequence X'${type.toString(16).toUpperCase()}'` });
+  if (encrypted) ctx.report('unsupportedObject', { reason: 'PTOCA encrypted text (ENC) is not decrypted; its alternate text (SEA), if any, is shown' });
   return { segments, rules };
 }

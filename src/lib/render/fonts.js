@@ -140,6 +140,7 @@ export class FontManager {
     if (spec.dataObject) return this.#trueType(spec, missing);
     let { characterSet, codePage } = spec;
     let size = spec.height ?? null;
+    let adjust = null;
     const label = spec.codedFont || characterSet || '?';
     if (spec.codedFont) {
       let cf = await this.#load('codedFont', spec.codedFont, readCodedFont);
@@ -151,6 +152,8 @@ export class FontManager {
       if (cf?.parts[0]) {
         characterSet ||= cf.parts[0].fcsName;
         codePage ||= cf.parts[0].cpName;
+        // The Metric Adjustment triplet applies only when the CFI's specified size is used (FOCA X'79').
+        if (!size && specifiedSize(cf.parts[0].verticalSize)) adjust = cf.metricAdjustment ?? null;
         size ||= specifiedSize(cf.parts[0].verticalSize); // CFI size, 1/20 pt = 1/1440 in (FOCA)
       } else if (!cf) {
         this.#missing(spec.codedFont, 'codedFont', missing);
@@ -161,10 +164,10 @@ export class FontManager {
     const fcs = await this.#load('fontCharacterSet', characterSet, readFontCharacterSet);
     if (!cp && codePage) this.#missing(codePage, 'codePage', missing);
     if (!fcs && characterSet) this.#missing(characterSet, 'fontCharacterSet', missing);
-    if (!fcs || !cp) return this.#substitute(spec, cp, fcs, size, label);
+    if (!fcs || !cp) return this.#substitute(spec, cp, fcs, size, label, codePage);
     if (fcs.technology === 'raster') return this.#afpFont(spec, cp, fcs, 1440 / (fcs.unitsPerInch || 240), 'raster', null);
     const em = size ?? (fcs.nominalPointSize ? fcs.nominalPointSize * 2 : DEFAULT_SIZE);
-    return this.#afpFont(spec, cp, fcs, em / fcs.unitsPerEm, 'outline', em);
+    return this.#afpFont(spec, cp, fcs, em / fcs.unitsPerEm, 'outline', em, adjust);
   }
 
   /**
@@ -187,10 +190,18 @@ export class FontManager {
    * @param {number} scale Page units per font unit.
    * @param {'raster'|'outline'} kind Font kind.
    * @param {number|null} size Em size in page units (outline fonts).
+   * @param {{hInc: number, vInc: number, hBase: number, vBase: number}|null} [adjust] Metric
+   *   Adjustment of the coded font (outline fonts at the CFI size).
    * @returns {object} Font handle.
    */
-  #afpFont(spec, cp, fcs, scale, kind, size) {
+  #afpFont(spec, cp, fcs, scale, kind, size, adjust = null) {
     const rotation = spec.rotation ?? 0;
+    const horizontal = rotation === 0 || rotation === 180;
+    // Uniform increment: every character gets this increment (its C-space absorbs the change);
+    // baseline adjustment: added to the baseline offset at 0° and 90°, subtracted at 180° and
+    // 270°, so the characters move against the baseline direction (FOCA X'79').
+    const uniform = adjust ? (horizontal ? adjust.hInc : adjust.vInc) : 0;
+    const baseAdjust = adjust ? (horizontal ? adjust.hBase : adjust.vBase) * (rotation === 0 || rotation === 90 ? 1 : -1) : 0;
     const metrics = metricsFor(fcs, rotation);
     const orient = fcs.orientations.find((o) => o.rotation === rotation) ?? fcs.orientations[0] ?? {};
     const position = fcs.positions[Math.max(0, fcs.orientations.indexOf(orient))] ?? {};
@@ -204,46 +215,54 @@ export class FontManager {
       descriptor: { kind, resolution: fcs.unitsPerInch || null, size, charRotation: rotation, name: fcs.name,
         typeface: fcs.typeface, technology: fcs.technology },
       baselineIncrement: (orient.baselineInc || (fcs.positions[0]?.maxAscender ?? 0) * 1.2) * scale,
+      ...(baseAdjust ? { baselineShift: -baseAdjust } : {}),
       underscore: { position: (position.underscorePosition ?? 2) * scale, width: Math.max(1, (position.underscoreWidth ?? 1)) * scale },
       split: (bytes) => splitCodes(bytes, cp.doubleByte ? 2 : 1),
       glyph(code) {
         const entry = cp.map.get(code);
         const gcgid = entry?.gcgid ?? cp.defaultGcgid;
         const m = metrics.get(gcgid) ?? fallback;
-        const advance = m ? m.inc * scale : (orient.spaceInc ?? 0) * scale;
+        const advance = uniform || (m ? m.inc * scale : (orient.spaceInc ?? 0) * scale);
         const id = kind === 'outline' ? (fcs.nameMap.get(gcgid) ?? gcgid) : gcgid;
         const unicode = (entry ? entry.unicode : cp.defaultUnicode) ?? gcgidToUnicode(gcgid) ?? '';
-        return { id, gcgid, unicode, advance, variableSpace: code === cp.variableSpace };
+        return { id, gcgid, unicode, advance, ...codePageFlags(cp, entry, code) };
       },
     });
   }
 
   /**
    * Builds a substitute font for a missing AFP font: text is decoded to Unicode (via the code
-   * page's GCGIDs, or EBCDIC 500 without a code page) and drawn with a system font.
+   * page's GCGIDs; without the code page via the table its name names, T406; else EBCDIC 500)
+   * and drawn with a system font.
    * @param {FontSpec} spec Mapping.
    * @param {object|null} cp Code page, if available.
    * @param {object|null} fcs Character set, if available (for metrics and typeface).
    * @param {number|null} size Size in page units, if known.
    * @param {string} label Font name for the family choice.
+   * @param {string} [codePageName] Name of the missing code page: its CPGID, when the name follows
+   *   the IBM convention, chooses the table to decode the text with (else EBCDIC 500).
    * @returns {Promise<object>} Font handle.
    */
-  async #substitute(spec, cp, fcs, size, label) {
+  async #substitute(spec, cp, fcs, size, label, codePageName = null) {
     const em = size ?? (fcs?.nominalPointSize ? fcs.nominalPointSize * 2 : DEFAULT_SIZE);
     const family = substituteFamily(`${fcs?.typeface ?? ''} ${label}`);
-    await loadCodePage('ebcdic-500');
+    const named = cp ? null : codePageIdFromCcsid(cpgidFromName(codePageName));
+    const table = named ?? 'ebcdic-500';
+    await loadCodePage(table);
+    const width = cp ? (cp.doubleByte ? 2 : 1) : isSingleByte(table) ? 1 : 2;
     const widthFactor = family === 'monospace' ? 0.6 : 0.5;
     return this.#register({
       kind: 'substitute',
       descriptor: { kind: 'substitute', family, size: em, charRotation: spec.rotation ?? 0, name: label },
       baselineIncrement: em * 1.2,
       underscore: { position: em * 0.12, width: Math.max(1, em * 0.05) },
-      split: (bytes) => splitCodes(bytes, cp?.doubleByte ? 2 : 1),
+      split: (bytes) => splitCodes(bytes, width),
       glyph(code) {
         const entry = cp?.map.get(code);
         const gcgid = entry?.gcgid;
-        const unicode = entry?.unicode ?? (gcgid ? (gcgidToUnicode(gcgid) ?? '') : decode('ebcdic-500', Uint8Array.of(code)));
-        return { id: unicode, gcgid: gcgid ?? null, unicode, advance: em * widthFactor, variableSpace: cp ? code === cp.variableSpace : code === 0x40 };
+        const raw = width === 1 ? Uint8Array.of(code) : Uint8Array.of(code >> 8, code & 0xff);
+        const unicode = entry?.unicode ?? (gcgid ? (gcgidToUnicode(gcgid) ?? '') : decode(table, raw));
+        return { id: unicode, gcgid: gcgid ?? null, unicode, advance: em * widthFactor, ...(cp ? codePageFlags(cp, entry, code) : { variableSpace: unicode === ' ' }) };
       },
     });
   }
@@ -320,6 +339,27 @@ export class FontManager {
     if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code) };
     return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code) };
   }
+}
+
+/**
+ * Use flags of a code point (FOCA CPC and CPI): No Presentation (X'40': the character is not
+ * drawn, the position moves on), No Increment (X'20': the position does not move); a code point
+ * without an entry takes the default character's flags. Flags with reserved bits set are taken
+ * as unset. The variable space character is variable only when the code page enables it (CPC
+ * Code Page Use Flags bit 4, X'08'); otherwise SVI does not apply to it.
+ * @param {{variableSpace: number|null, useFlags?: number, defaultFlags?: number}} cp Code page.
+ * @param {{flags: number}|undefined} entry Code point entry.
+ * @param {number} code Code point.
+ * @returns {{variableSpace: boolean, noPresentation?: boolean, noIncrement?: boolean}} Flags.
+ */
+export function codePageFlags(cp, entry, code) {
+  const raw = entry ? entry.flags : (cp.defaultFlags ?? 0);
+  const flags = raw & 0x1f ? 0 : raw;
+  return {
+    variableSpace: code === cp.variableSpace && ((cp.useFlags ?? 0x08) & 0x08) !== 0,
+    ...(flags & 0x40 ? { noPresentation: true } : {}),
+    ...(flags & 0x20 ? { noIncrement: true } : {}),
+  };
 }
 
 /**

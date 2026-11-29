@@ -461,9 +461,12 @@ export class Workspace {
     const pmcId = nUp ? placed?.pmcId : null;
     const chosen = pmcId !== null && pmcId !== undefined && pmcId !== 0xff ? map.pmcs.filter((p) => p.id === pmcId) : map.pmcs;
     let formUsed = false;
+    const sideMediumPfo = (side === 'back' ? sheet?.back?.mediumPfo : sheet?.mediumPfo) ?? null;
     for (const ov of chosen.flatMap((p) => p.overlays)) {
       if (ov.form) {
-        if (formUsed) continue;
+        // Only one PFO per page; a medium PFO on the sheet side overrides the PMC PFOs (MO:DCA
+        // "Simulation of Preprinted Forms").
+        if (formUsed || sideMediumPfo) continue;
         formUsed = true;
       }
       const entry = await this.catalog.lookup('overlay', ov.name, r.lookupContext);
@@ -920,6 +923,19 @@ export class Workspace {
       width = Math.max(width, area.x + area.width);
       height = Math.max(height, area.y + area.height);
       for (const item of page.items) items.push(placeItem(item, place));
+    }
+    // Medium preprinted form overlay (MMC X'D2'): applied last to the sheet side, mixed by
+    // formblend (drawn as multiply).
+    const mediumPfo = side === 'back' ? sheet.back?.mediumPfo : sheet.mediumPfo;
+    if (mediumPfo) {
+      const entry = await this.catalog.lookup('overlay', mediumPfo, r.lookupContext);
+      if (!entry) r.missing('overlay', mediumPfo);
+      else {
+        const ov = this.getFileRecord(entry.fileId);
+        for (const item of await renderContent(r, ov, entry.beginRow, await readEnvironment(ov, entry.beginRow), { x: 0, y: 0 })) {
+          items.push({ ...item, mediumOverlay: mediumPfo, blend: 'multiply' });
+        }
+      }
     }
     if (!width || !height) {
       const info = await this.getPageInfo(documentId, sheet.front.placements[0]?.pageNumber ?? 1);

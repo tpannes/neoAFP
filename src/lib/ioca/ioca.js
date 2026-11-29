@@ -88,7 +88,8 @@ export function selfDefiningFields(d) {
  * @property {number} width Width in pels.
  * @property {number} height Height in pels.
  * @property {number} compression Compression code.
- * @property {number} bitOrder 0 = most significant bit first.
+ * @property {number} bitOrder 0 = most significant bit first, 1 = least significant bit first.
+ * @property {number} recording Recording algorithm (X'01' RIDIC, X'03' Bottom-to-Top, X'04' Unpadded RIDIC).
  * @property {number} ideSize Bits per pel.
  * @property {number[]|null} bands Bits per band (band images), or null.
  * @property {string|null} space Color space for color images.
@@ -105,7 +106,7 @@ export function selfDefiningFields(d) {
  */
 export function parseIoca(segment) {
   const image = { width: 0, height: 0, xRes: 0, yRes: 0, parts: [] };
-  const defaults = { compression: 0x03, bitOrder: 0, ideSize: 1, bands: null, space: null };
+  const defaults = { compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null };
   const newPart = (base) => ({ x: 0, y: 0, width: image.width, height: image.height, ...base, data: [], bandData: new Map(), mask: null });
   let current = null;
   let mask = null;
@@ -126,7 +127,7 @@ export function parseIoca(segment) {
         break;
       }
       case 0x95: {
-        const enc = { compression: body[0], bitOrder: body[2] ?? 0 };
+        const enc = { compression: body[0], recording: body[1] ?? 0x01, bitOrder: body[2] ?? 0 };
         if (target) Object.assign(target, enc);
         else Object.assign(state, enc);
         break;
@@ -138,7 +139,7 @@ export function parseIoca(segment) {
       case 0x8d: if (current) image.parts.push(current); current = null; break;
       case 0xb5: if (current) { current.x = u(body, 0, 4); current.y = u(body, 4, 4); } break;
       case 0xb6: if (current) { current.width = u(body, 0, 4); current.height = u(body, 4, 4); current.relres = body.length > 8 && body[8] === 2 ? 2 : 1; } break;
-      case 0x8e: mask = { ...newPart({ compression: 0x03, bitOrder: 0, ideSize: 1, bands: null, space: null }) }; break;
+      case 0x8e: mask = { ...newPart({ compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null }) }; break;
       case 0x8f: if (current) current.mask = mask; else image.mask = mask; mask = null; break;
       case 0xfe92: {
         if (mask) mask.data.push(body);
@@ -194,17 +195,83 @@ export function undoPredictor(data, width, height, samples) {
   return data;
 }
 
+/** Byte values with their bit order reversed. */
+const REVERSED = Uint8Array.from({ length: 256 }, (_, b) => {
+  let r = 0;
+  for (let i = 0; i < 8; i++) r |= ((b >> i) & 1) << (7 - i);
+  return r;
+});
+
+/**
+ * Applies the Image Encoding bit order: with BITORDR X'01' each data byte (compressed or not)
+ * holds its bits right to left (IOCA "Image Encoding").
+ * @param {Uint8Array} data Image data.
+ * @param {number} bitOrder BITORDR.
+ * @returns {Uint8Array} Data with the most significant bit first.
+ */
+export function inBitOrder(data, bitOrder) {
+  if (bitOrder !== 1) return data;
+  const out = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i++) out[i] = REVERSED[data[i]];
+  return out;
+}
+
+/**
+ * Bytes a recording algorithm needs for an image (IOCA "Recording Algorithms"): RIDIC pads each
+ * row to a byte, Bottom-to-Top to 32 bits, Unpadded RIDIC not at all.
+ * @param {number} rowBits Bits per row.
+ * @param {number} height Rows.
+ * @param {number} recording RECID.
+ * @returns {number} Bytes of the recorded image.
+ */
+export function recordedSize(rowBits, height, recording) {
+  if (recording === 0x03) return Math.ceil(rowBits / 32) * 4 * height;
+  if (recording === 0x04) return Math.ceil((rowBits * height) / 8);
+  return Math.ceil(rowBits / 8) * height;
+}
+
+/**
+ * Turns recorded rows into RIDIC rows (top to bottom, each padded to a byte).
+ * @param {Uint8Array} data Decompressed recorded image.
+ * @param {number} rowBits Bits per row.
+ * @param {number} height Rows.
+ * @param {number} recording RECID (X'03' Bottom-to-Top, X'04' Unpadded RIDIC; others unchanged).
+ * @returns {Uint8Array} RIDIC rows.
+ */
+export function toRidic(data, rowBits, height, recording) {
+  const rowBytes = Math.ceil(rowBits / 8);
+  if (recording === 0x03) {
+    const stride = Math.ceil(rowBits / 32) * 4;
+    const out = new Uint8Array(rowBytes * height);
+    for (let y = 0; y < height; y++) out.set(data.subarray((height - 1 - y) * stride, (height - 1 - y) * stride + rowBytes), y * rowBytes);
+    return out;
+  }
+  if (recording === 0x04 && rowBits % 8) {
+    const out = new Uint8Array(rowBytes * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < rowBits; x++) {
+        const bit = y * rowBits + x;
+        if ((data[bit >> 3] >> (7 - (bit & 7))) & 1) out[y * rowBytes + (x >> 3)] |= 0x80 >> (x & 7);
+      }
+    }
+    return out;
+  }
+  return data;
+}
+
 /**
  * Decompresses bilevel data.
  * @param {Uint8Array} data Compressed data.
  * @param {number} width Width.
  * @param {number} height Height.
  * @param {number} compression Compression code.
+ * @param {number} [recording] Recording algorithm (RECID).
  * @returns {{bits: Uint8Array, rowBytes: number, error: string|null}} Bitmap (1 = black).
  */
-function bilevel(data, width, height, compression) {
+function bilevel(data, width, height, compression, recording = 0x01) {
   const rowBytes = Math.ceil(width / 8);
-  if (compression === 0x03) return { bits: data.subarray(0, rowBytes * height), rowBytes, error: data.length < rowBytes * height ? 'image data too short' : null };
+  const size = recordedSize(width, height, recording);
+  if (compression === 0x03) return { bits: toRidic(data.subarray(0, size), width, height, recording), rowBytes, error: data.length < size ? 'image data too short' : null };
   if (compression === 0x82 || compression === 0x80 || compression === 0x81 || compression === 0x01) {
     const scheme = { 0x82: 'G4', 0x80: 'G3-1D', 0x81: 'G3-2D', 0x01: 'IBM-MMR' }[compression];
     const r = decodeCcitt(data, width, height, scheme);
@@ -216,8 +283,8 @@ function bilevel(data, width, height, compression) {
     return { bits: r.bits, rowBytes, error: r.error };
   }
   if (compression === 0x06) return decodeRl4(data, width, height);
-  if (compression === 0x0d) return { bits: decodeLzw(data, rowBytes * height), rowBytes, error: null };
-  if (compression === 0x0c) return { bits: decodePackBits(data, rowBytes * height), rowBytes, error: null };
+  if (compression === 0x0d) return { bits: toRidic(decodeLzw(data, size), width, height, recording), rowBytes, error: null };
+  if (compression === 0x0c) return { bits: toRidic(decodePackBits(data, size), width, height, recording), rowBytes, error: null };
   if (compression === 0x0e) {
     // The predictor works on samples of 8 bits or more (TIFF 6.0, section 14), not on 1-bit images.
     return { bits: null, rowBytes, error: 'TIFF LZW with Differencing Predictor is not defined for bilevel images' };
@@ -240,7 +307,7 @@ export function decodePart(p, { samples = false } = {}) {
     // The mask has the resolution of the presentation space (RELRES does not apply to it).
     const mw = p.mask.width || p.width * (p.relres ?? 1);
     const mh = p.mask.height || p.height * (p.relres ?? 1);
-    const m = bilevel(p.mask.data, mw, mh, p.mask.compression);
+    const m = bilevel(inBitOrder(p.mask.data, p.mask.bitOrder ?? 0), mw, mh, p.mask.compression, p.mask.recording ?? 0x01);
     if (m.bits) out.mask = { width: mw, height: mh, rowBytes: m.rowBytes, bits: m.bits };
     if (m.error) out.error = `transparency mask: ${m.error}`;
   }
@@ -259,13 +326,19 @@ export function decodePart(p, { samples = false } = {}) {
     return out;
   }
   if (p.ideSize === 1 && !p.bands) {
-    const b = bilevel(p.data, p.width, p.height, p.compression);
+    const b = bilevel(inBitOrder(p.data, p.bitOrder), p.width, p.height, p.compression, p.recording);
     out.error = b.error ?? out.error;
     if (b.bits) out.bilevel = { rowBytes: b.rowBytes, bits: b.bits };
     return out;
   }
   const n = p.width * p.height;
-  const decompress = (data, size, samples) => {
+  // Byte-stream compressions work on the recorded image; RECID and BITORDR apply here as well.
+  const decompress = (raw, size, samples) => {
+    const rowBits = size / p.height * 8;
+    const out = decompressRecorded(inBitOrder(raw, p.bitOrder), recordedSize(rowBits, p.height, p.recording), samples);
+    return out && toRidic(out, rowBits, p.height, p.recording);
+  };
+  const decompressRecorded = (data, size, samples) => {
     if (p.compression === 0x03) return data;
     if (p.compression === 0x0d) return decodeLzw(data, size);
     if (p.compression === 0x0e) return undoPredictor(decodeLzw(data, size), p.width, p.height, samples);
@@ -313,8 +386,49 @@ export async function readIocaImage(file, row, options = {}) {
   }
   image.xRes ||= 240;
   image.yRes ||= 240;
+  fillUnknownSizes(image);
   const parts = image.parts.map((p) => decodePart(p, options));
   return { width: image.width, height: image.height, xRes: image.xRes, yRes: image.yRes, parts, errors: [...new Set(parts.map((p) => p.error).filter(Boolean))] };
+}
+
+/**
+ * Fills in image sizes given as zero (IOCA "Image Size", Table 28): JPEG data carries its size
+ * in the frame header; for IBM MMR, G3 and G4 an unknown height is taken from the image (the
+ * IDD size, filled in before), the decoder stops at the end of the data.
+ * @param {{width: number, height: number, parts: object[]}} image Parsed image (changed in place).
+ * @returns {void}
+ */
+export function fillUnknownSizes(image) {
+  for (const p of image.parts) {
+    if ((!p.width || !p.height) && p.compression === 0x83) {
+      const sof = jpegFrameSize(p.bandData.size ? concat([...p.bandData.values()].flat()) : p.data);
+      if (sof) {
+        p.width ||= sof.width;
+        p.height ||= sof.height;
+      }
+    }
+    p.width ||= image.width;
+    p.height ||= image.height;
+  }
+  if (image.parts.length === 1) {
+    image.width ||= image.parts[0].width;
+    image.height ||= image.parts[0].height;
+  }
+}
+
+/**
+ * Reads the size from a JPEG frame header (SOF marker).
+ * @param {Uint8Array} d JPEG data.
+ * @returns {{width: number, height: number}|null} Size, or null without a frame header.
+ */
+function jpegFrameSize(d) {
+  for (let pos = 2; pos + 8 < d.length;) {
+    if (d[pos] !== 0xff) { pos++; continue; }
+    const marker = d[pos + 1];
+    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: u(d, pos + 7, 2), height: u(d, pos + 5, 2) };
+    pos += 2 + u(d, pos + 2, 2);
+  }
+  return null;
 }
 
 /**
@@ -343,8 +457,7 @@ export async function readJbig2Image(file, row) {
 /**
  * Mapping options of the object area (MO:DCA Reference AFPC-0004-11, Mapping Option triplet
  * X'04': X'00' position, X'10' position and trim, X'20' scale to fit, X'30' center and trim,
- * X'60' scale to fill; X'41' and X'42' are handled in renderIoca, X'50' replicate and trim is
- * presented as position).
+ * X'60' scale to fill; X'41', X'42' and X'50' replicate and trim are handled in renderIoca).
  */
 const MAPPING = { position: 0x00, positionAndTrim: 0x10, scaleToFit: 0x20, centerAndTrim: 0x30, scaleToFill: 0x60 };
 
@@ -370,6 +483,8 @@ export function placeInArea(area, w, h) {
       return { rect: { x: area.x, y: area.y, width: aw, height: ah }, clip: null };
     case MAPPING.centerAndTrim:
       return { rect: { x: area.x + (aw - w) / 2, y: area.y + (ah - h) / 2, width: w, height: h }, clip: clipRect };
+    case 0x50: // replicate and trim: the first copy at the area origin (see replicate in renderIoca)
+      return { rect: { x: area.x, y: area.y, width: w, height: h }, clip: clipRect };
     case MAPPING.positionAndTrim:
       return { rect: { x: area.x + area.contentX, y: area.y + area.contentY, width: w, height: h }, clip: clipRect };
     default:
@@ -405,6 +520,11 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
   // The IDD gives the Image Presentation Space: its resolution writes the image into it and its
   // size is what the mapping option maps into the object area; the image starts at its origin
   // (IOCA Appendix D, MO:DCA IDD). Without an IDD, the Image Size parameter is used.
+  if (idd) {
+    image.width ||= u(idd, 5, 2);
+    image.height ||= u(idd, 7, 2);
+  }
+  fillUnknownSizes(image);
   const xRes = (idd ? 1440 / toPageUnits(idd[0], u(idd, 1, 2)) : 0) || image.xRes || 240;
   const yRes = (idd ? 1440 / toPageUnits(idd[0], u(idd, 3, 2)) : 0) || image.yRes || 240;
   const width = image.width || (idd ? u(idd, 5, 2) : 0);
@@ -446,9 +566,32 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
     r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: file.index.offset[row], params: { file: file.path, reason } });
     return [{ type: 'placeholder', rect: place.rect, reason, sourceField: row, fileId: file.id }];
   }
-  return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation, imageRef: `${file.id}:${row}`,
+  const item = { type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation, imageRef: `${file.id}:${row}`,
     colorSpace: image.parts[0]?.space ?? (image.parts[0]?.ideSize === 1 ? 'bilevel' : 'color'), pixelSpace: iocaPixelSpace(image.parts[0]),
-    sourceField: row, fileId: file.id }];
+    sourceField: row, fileId: file.id };
+  if (area.mappingOption === 0x50 && area.width && area.height) return replicate(item, { ...area, x: origin.x + area.x, y: origin.y + area.y });
+  return [item];
+}
+
+/**
+ * Replicate and trim (mapping option X'50', MO:DCA "Coexistence Parameters"): the presentation
+ * space keeps its size, starts at the object area origin (the content offset is ignored) and is
+ * repeated in X and Y until the area is filled; what falls outside the area is trimmed.
+ * @param {object} item Image item placed at the object area origin.
+ * @param {{x: number, y: number, width: number, height: number, rotation?: number}} area Object area (page units).
+ * @returns {object[]} One item per copy, each clipped to the area (the area turns with them).
+ */
+export function replicate(item, area) {
+  const { width, height } = item.rect;
+  if (!(width > 0 && height > 0)) return [item];
+  const clip = { x: area.x, y: area.y, width: area.width, height: area.height };
+  const out = [];
+  for (let y = 0; y < area.height && out.length < 10000; y += height) {
+    for (let x = 0; x < area.width && out.length < 10000; x += width) {
+      out.push({ ...item, rect: { x: area.x + x, y: area.y + y, width, height }, clip, ...(x || y ? { replica: true } : {}) });
+    }
+  }
+  return out;
 }
 
 registerObjectRenderer(BIM, renderIoca);

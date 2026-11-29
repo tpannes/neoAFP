@@ -22,6 +22,28 @@ function makeCanvas(width, height) {
 }
 
 /**
+ * AFPC PNG Subset: every point with an alpha value of 1–255 is foreground and fully opaque, only
+ * alpha 0 is transparent (Presentation Object Subsets for AFP, "Transparency"; MO:DCA registry
+ * "AFPC PNG Subset"). The browser would blend partly transparent points instead.
+ * @param {ImageBitmap} bitmap Decoded PNG.
+ * @returns {CanvasImageSource} Image with alpha 0 or 255 only.
+ */
+function opaqueAlpha(bitmap) {
+  const canvas = makeCanvas(bitmap.width, bitmap.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(bitmap, 0, 0);
+  const img = ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+  const d = img.data;
+  let changed = false;
+  for (let i = 3; i < d.length; i += 4) {
+    if (d[i] !== 0 && d[i] !== 255) { d[i] = 255; changed = true; }
+  }
+  if (!changed) return bitmap;
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/**
  * Turns pixel data from the worker into a drawable image.
  * @param {object} px Pixels from getImagePixels.
  * @returns {Promise<CanvasImageSource|null>} Image.
@@ -30,7 +52,8 @@ async function toDrawable(px) {
   if (px.tiles) return composeTiles(px);
   if (px.encodedBytes || px.jpegBytes) {
     const bytes = px.encodedBytes ?? px.jpegBytes;
-    return createImageBitmap(new Blob([bytes], { type: px.mimeType ?? 'image/jpeg' }));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: px.mimeType ?? 'image/jpeg' }));
+    return px.mimeType === 'image/png' ? opaqueAlpha(bitmap) : bitmap;
   }
   if (!px.width || !px.height) return null;
   const canvas = makeCanvas(px.width, px.height);
