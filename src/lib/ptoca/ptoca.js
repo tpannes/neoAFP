@@ -142,6 +142,8 @@ export function labToRgb(l, a, b) {
  * @param {number} ctx.k Factor from text units to page units.
  * @param {(lid: number) => TextFont} ctx.font Returns the font for a local id.
  * @param {(code: string, params: object) => void} ctx.report Records a problem.
+ * @param {{color: string, spec: object|null}|null} [ctx.defaultColor] Initial text color from an
+ *   including Include Object (MO:DCA IOB X'4E'); black otherwise.
  * @param {Set<number>} [ctx.suppressed] Active text suppression local IDs (MMC X'F3'): text between
  *   BSU and ESU with such an ID is not drawn but moves the position as if it were (PTOCA "BSU").
  * @returns {{segments: TextSegment[], rules: object[]}} Text segments and rules (page units,
@@ -150,7 +152,7 @@ export function labToRgb(l, a, b) {
 export function runPtoca(parts, ctx) {
   const { k } = ctx;
   const st = {
-    i: 0, b: 0, margin: 0, baselineInc: null, sia: 0, svi: null, lid: 0, color: '#000000', colorSpec: null,
+    i: 0, b: 0, margin: 0, baselineInc: null, sia: 0, svi: null, lid: 0, color: ctx.defaultColor?.color ?? '#000000', colorSpec: ctx.defaultColor?.spec ?? null,
     iDeg: 0, bDeg: 90, underscore: false, tbm: 0,
     // Local ID of the open text suppression (BSU … ESU) whose ID is active, else null.
     suppressing: null,

@@ -125,11 +125,15 @@ export class ResourceCatalog {
         // Resource libraries are searched by member (file) name — used when it is a valid AFP name
         // (1–8 characters A–Z, 0–9, @, #, $) —; the name in the Begin field can differ (e.g. a file C0ABC123.CHS that holds Begin Font C0ABC12I) and is kept as
         // an additional lookup name.
-        const internal = ebcdicName(await fieldData(file, row));
+        const begin = await fieldData(file, row);
+        const internal = ebcdicName(begin);
         const member = stem(file.name);
         const name = /^[A-Z0-9@#$]{1,8}$/.test(member) ? member : internal || member;
         const displayName = file.name.split(/[\\/]/).pop().replace(/\.[^.]*$/, '') || name;
-        this.#add({ type: BEGIN_TYPE.get(id & 0xff), name, displayName, aliases: internal ? [internal] : [], fileId: file.id, beginRow: row, origin: file.source });
+        // A full name (FQN type X'01' on the Begin field) is a lookup name too (T385).
+        const full = decodeBeginName(begin, 8).fullName;
+        const aliases = [internal, full].filter(Boolean);
+        this.#add({ type: BEGIN_TYPE.get(id & 0xff), name, displayName, aliases, fileId: file.id, beginRow: row, origin: file.source });
         break; // one resource per resource file
       }
     }
@@ -166,12 +170,18 @@ export class ResourceCatalog {
         name = name || oc.name;
       }
     }
-    if (!name) name = ebcdicName(await fieldData(file, inner));
+    const innerData = await fieldData(file, inner);
+    if (!name) name = ebcdicName(innerData);
+    // Full names (FQN type X'01' on the Begin Resource or the resource's Begin field) are lookup
+    // names too, so that references with long names find the right one of several resources
+    // whose 8-character names are the same (MO:DCA "Fully Qualified Name", T385).
+    const aliases = type === 'truetypeFont' ? []
+      : [info.fullName, decodeBeginName(innerData, 8).fullName].filter(Boolean);
     // Resource groups of a document are its inline resources; those of a separate resource file
     // (e.g. a resource group written next to a document) serve every document, like any other
     // opened resource file (FR-020).
-    if (file.kind === 'document') this.#add({ type, name, displayName, fileId: file.id, beginRow: inner, origin: 'inline', documentFileId: file.id });
-    else this.#add({ type, name, displayName, fileId: file.id, beginRow: inner, origin: file.source });
+    if (file.kind === 'document') this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: 'inline', documentFileId: file.id });
+    else this.#add({ type, name, displayName, aliases, fileId: file.id, beginRow: inner, origin: file.source });
   }
 
   /**
@@ -180,9 +190,14 @@ export class ResourceCatalog {
    * @param {string} name Resource name (AFP name or full font name).
    * @param {{documentFileId?: string, resolution?: number|null}} [context] Requesting document and
    *   its resolution (null = unknown, which prefers the highest resolution).
+   * @param {string|null} [fullName] Full name of the reference (FQN type X'01'); tried first.
    * @returns {Promise<ResourceEntry|null>} The chosen resource, or null if missing.
    */
-  async lookup(type, name, context = {}) {
+  async lookup(type, name, context = {}, fullName = null) {
+    if (fullName && fullName.toUpperCase() !== name.toUpperCase()) {
+      const found = await this.lookup(type, fullName, context);
+      if (found) return found;
+    }
     const all = this.byName.get(`${type}:${name.toUpperCase()}`) ?? [];
     const inline = all.filter((e) => e.origin === 'inline' && e.documentFileId === context.documentFileId);
     if (inline.length) return inline[0];

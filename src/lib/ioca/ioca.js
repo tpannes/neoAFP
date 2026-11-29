@@ -29,6 +29,8 @@ import { toRgba } from './color.js';
 import { registerObjectRenderer, readObjectArea } from '../render/page-renderer.js';
 import { jbig2Embedded, jbig2PageSize } from '../objcontainer/image-pdf.js';
 import { iocaPixelSpace } from '../resources/color-model.js';
+import { NAMED_COLORS, extendedColor } from '../ptoca/ptoca.js';
+import { ocaColorSpec, extendedColorSpec, colorSpecField } from '../render/color-spec.js';
 
 const BIM = 0xd3a8fb;
 const IDD = 0xd3a6fb;
@@ -139,6 +141,7 @@ export function parseIoca(segment) {
       case 0x8d: if (current) image.parts.push(current); current = null; break;
       case 0xb5: if (current) { current.x = u(body, 0, 4); current.y = u(body, 4, 4); } break;
       case 0xb6: if (current) { current.width = u(body, 0, 4); current.height = u(body, 4, 4); current.relres = body.length > 8 && body[8] === 2 ? 2 : 1; } break;
+      case 0xb7: if (current) current.setColor = tileSetColor(body); break;
       case 0x8e: mask = { ...newPart({ compression: 0x03, recording: 0x01, bitOrder: 0, ideSize: 1, bands: null, space: null }) }; break;
       case 0x8f: if (current) current.mask = mask; else image.mask = mask; mask = null; break;
       case 0xfe92: {
@@ -260,6 +263,43 @@ export function toRidic(data, rowBits, height, recording) {
 }
 
 /**
+ * Reads the Tile Set Color parameter X'B7' (IOCA "Tile Set Color"): CSPACE, 3 reserved bytes,
+ * SIZE1–4, color value.
+ * @param {Uint8Array} body Parameter data.
+ * @returns {{color: string, spec: object|null}|null} Color as #rrggbb and as given.
+ */
+export function tileSetColor(body) {
+  // To the Color Specification layout: reserved, ColSpce, 4 reserved, ColSize1–4, value.
+  const d = new Uint8Array(body.length + 2);
+  d[1] = body[0];
+  d.set(body.subarray(4), 6);
+  const color = extendedColor(d);
+  return color ? { color, spec: extendedColorSpec(d) } : null;
+}
+
+/**
+ * Reads the bilevel image color from the IDD's self-defining fields (IOCA Appendix D): Set
+ * Bilevel Image Color X'F6' (area, reserved, named color) and Set Extended Bilevel Image Color
+ * X'F4' (the Color Specification layout); the last one counts.
+ * @param {Uint8Array|undefined} idd IDD data.
+ * @returns {{color: string, spec: object|null}|null} Color, or null when none is given.
+ */
+export function iddBilevelColor(idd) {
+  let found = null;
+  for (let pos = 9; idd && pos + 2 <= idd.length; pos += 2 + idd[pos + 1]) {
+    const body = idd.subarray(pos + 2, pos + 2 + idd[pos + 1]);
+    if (idd[pos] === 0xf6 && body.length >= 4) {
+      const v = u(body, 2, 2);
+      if (NAMED_COLORS[v]) found = { color: NAMED_COLORS[v], spec: ocaColorSpec(v) };
+    } else if (idd[pos] === 0xf4 && body.length >= 11) {
+      const color = extendedColor(body);
+      if (color) found = { color, spec: extendedColorSpec(body) };
+    }
+  }
+  return found;
+}
+
+/**
  * Decompresses bilevel data.
  * @param {Uint8Array} data Compressed data.
  * @param {number} width Width.
@@ -311,6 +351,12 @@ export function decodePart(p, { samples = false } = {}) {
     if (m.bits) out.mask = { width: mw, height: mh, rowBytes: m.rowBytes, bits: m.bits };
     if (m.error) out.error = `transparency mask: ${m.error}`;
   }
+  if (p.setColor) out.color = p.setColor.color;
+  if (p.compression === 0x20) {
+    // Solid Fill Rectangle: the whole tile in the Tile Set Color (or the image's bilevel color).
+    out.solid = true;
+    return out;
+  }
   if (p.compression === 0x83) {
     // Band images may hold one complete JPEG per band (e.g. CMYK as four grayscale JPEGs); the viewer decodes them one by one and combines the color planes.
     const bands = [...p.bandData.keys()].sort((a, b) => a - b).map((k) => concat(p.bandData.get(k)));
@@ -332,6 +378,29 @@ export function decodePart(p, { samples = false } = {}) {
     return out;
   }
   const n = p.width * p.height;
+  if (p.bands && p.bands.length > 1 && p.bands.every((b) => b === 1)) {
+    // Bands of one bit each (e.g. CMYK with one bit per component, FS42/FS45/FS48): every band
+    // is a bilevel image with its own compression (IBM MMR, G4, none …); a set bit is the full
+    // intensity of that component.
+    const planes = [];
+    for (const k of [...p.bandData.keys()].sort((a, b) => a - b)) {
+      const b = bilevel(inBitOrder(concat(p.bandData.get(k)), p.bitOrder), p.width, p.height, p.compression, p.recording);
+      if (!b.bits) {
+        out.error = b.error;
+        return out;
+      }
+      if (b.error) out.error = b.error;
+      const plane = new Uint8Array(n);
+      for (let y = 0; y < p.height; y++) {
+        for (let x = 0; x < p.width; x++) if ((b.bits[y * b.rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1) plane[y * p.width + x] = 255;
+      }
+      planes.push(plane);
+    }
+    const own = p.space ?? (planes.length === 4 ? 'cmyk' : 'rgb');
+    out.rgba = toRgba({ width: p.width, height: p.height, space: own, planes, interleaved: false });
+    if (samples) out.samples = { space: own, planes, interleaved: false };
+    return out;
+  }
   // Byte-stream compressions work on the recorded image; RECID and BITORDR apply here as well.
   const decompress = (raw, size, samples) => {
     const rowBits = size / p.height * 8;
@@ -533,7 +602,7 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
   const ipsHeight = (idd ? u(idd, 7, 2) : 0) || height;
   const area = (await readObjectArea(file, row, env, areaOverride)) ?? { x: 0, y: 0, width: null, height: null, contentX: 0, contentY: 0, rotation: 0, mappingOption: null };
   const unsupported = [...new Set(image.parts.map((p) => p.compression))]
-    .filter((c) => ![0x03, 0x01, 0x06, 0x82, 0x80, 0x81, 0x09, 0x0d, 0x0e, 0x0c, 0x83, 0x84].includes(c));
+    .filter((c) => ![0x03, 0x01, 0x06, 0x82, 0x80, 0x81, 0x09, 0x0d, 0x0e, 0x0c, 0x83, 0x84, 0x20].includes(c));
   let place;
   if (area.mappingOption === 0x41 || area.mappingOption === 0x42) {
     // IM migration mappings (MO:DCA "Coexistence Parameters"): each image point on one device pel
@@ -566,8 +635,13 @@ async function renderIoca(r, file, row, env, origin, areaOverride = null) {
     r.report({ severity: 'warning', code: 'unsupportedObject', fileId: file.id, offset: file.index.offset[row], params: { file: file.path, reason } });
     return [{ type: 'placeholder', rect: place.rect, reason, sourceField: row, fileId: file.id }];
   }
+  // Color of the significant points of a bilevel image: the Include Object's Color
+  // Specification overrides the IDD's (MO:DCA IOB X'4E'); a tile's own Tile Set Color wins over both.
+  const bilevel = image.parts.length && image.parts.every((p) => (p.ideSize ?? 1) === 1 && !p.bands);
+  const color = bilevel ? (area.defaultColor ?? env.defaultColor ?? iddBilevelColor(idd)) : null;
   const item = { type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation, imageRef: `${file.id}:${row}`,
     colorSpace: image.parts[0]?.space ?? (image.parts[0]?.ideSize === 1 ? 'bilevel' : 'color'), pixelSpace: iocaPixelSpace(image.parts[0]),
+    ...(color ? { imageColor: color.color, ...colorSpecField(color.spec) } : {}),
     sourceField: row, fileId: file.id };
   if (area.mappingOption === 0x50 && area.width && area.height) return replicate(item, { ...area, x: origin.x + area.x, y: origin.y + area.y });
   return [item];

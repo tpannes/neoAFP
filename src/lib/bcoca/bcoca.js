@@ -979,13 +979,14 @@ const TWO_D = new Set([0x1c, 0x1d, 0x1e, 0x20, 0x26, 0x27]);
  * @param {number} row Row of Begin Bar Code Object.
  * @param {object} env Environment of the including page.
  * @param {{x: number, y: number}} origin Origin in page units.
+ * @param {object|null} [areaOverride] Object area from an Include Object field.
  * @returns {Promise<object[]>} Render items.
  */
-async function renderBarcode(r, file, row, env, origin) {
+async function renderBarcode(r, file, row, env, origin, areaOverride = null) {
   await loadCodePage('ebcdic-500');
   const fields = await collectFields(file, row, new Set([BDD, BDA, MDR]));
   const bdd = fields.find((f) => f.id === BDD);
-  const area = (await readObjectArea(file, row, env)) ?? { x: 0, y: 0, width: null, height: null, rotation: 0 };
+  const area = (await readObjectArea(file, row, env, areaOverride)) ?? { x: 0, y: 0, width: null, height: null, rotation: 0 };
   const at = { x: origin.x + area.x, y: origin.y + area.y };
   const report = (reason, code = 'unsupportedObject', fieldRow = row) => r.report({
     severity: 'warning', code, fileId: file.id, offset: file.index.offset[fieldRow], params: { file: file.path, reason },
@@ -998,6 +999,10 @@ async function renderBarcode(r, file, row, env, origin) {
     return [placeholder('decodeFailed')];
   }
   const bsd = readBsd(bdd.data);
+  // A Color Specification on the including Include Object overrides the descriptor's color
+  // (MO:DCA IOB X'4E').
+  const given = area.defaultColor ?? env.defaultColor ?? null;
+  if (given) Object.assign(bsd, { color: given.color, colorSpec: given.spec });
   // Only the text is needed (search index): 2D symbols have no human-readable text.
   if (env.textOnly && TWO_D.has(bsd.type)) return [];
   if (bsd.type === 0x20) {

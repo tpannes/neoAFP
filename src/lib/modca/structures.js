@@ -78,6 +78,7 @@ export function readCommonTriplets(d) {
       case 0x4c: out.areaSize = { width: u(body, 1, 3), height: u(body, 4, 3) }; break;
       case 0x20: out.fontCpgid = u(body, 2, 2); break; // Font CGCSGID: GCSGID (2), CPGID (2)
       case 0x50: out.userDataEncoding = u(body, 2, 2); break; // ESidUD (bytes 4–5 of the triplet)
+      case 0x4e: out.colorSpecification = body; break; // Color Specification (as in Set Extended Text Color)
       case 0x5d: out.horizontalScale = u(body, 0, 2); break;
       case 0x9a: { // Image Resolution: reserved (2), XBase, YBase, XResol, YResol (per 10 in / 10 cm)
         const dpi = (base, v) => (base === 1 ? (v / 10) * 2.54 : v / 10);
@@ -212,10 +213,15 @@ export function decodeMPS(d) {
  * Include Page Segment / Include Page Overlay: name and offset (3-byte signed), plus orientation
  * for overlays.
  * @param {Uint8Array} d Field data.
- * @returns {{name: string, x: number, y: number, rotation: number}} Include values.
+ * @param {number} [tripletStart] Offset of the triplets (IPO 16, IPS 14).
+ * @returns {{name: string, x: number, y: number, rotation: number, fullName: string|null}} Include
+ *   values; fullName from an FQN type X'01' triplet.
  */
-export function decodeInclude(d) {
-  return { name: ebcdicName(d), x: s(d, 8, 3), y: s(d, 11, 3), rotation: d.length >= 16 ? orientation(u(d, 14, 2)) : 0 };
+export function decodeInclude(d, tripletStart = 16) {
+  // Full name: Fully Qualified Name type X'01' (Replace First GID Name) among the triplets
+  // (IPO: after OvlyOrent, byte 16; IPS: byte 14).
+  const fullName = d.length > tripletStart ? (readCommonTriplets(d.subarray(tripletStart)).names[FQN.REPLACE_FIRST_GID] ?? null) : null;
+  return { name: ebcdicName(d), x: s(d, 8, 3), y: s(d, 11, 3), rotation: d.length >= 16 ? orientation(u(d, 14, 2)) : 0, fullName };
 }
 
 /**

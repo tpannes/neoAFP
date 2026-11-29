@@ -108,20 +108,83 @@ export function splitOrders(d) {
 const gscolValue = (v) => 0xff00 | v;
 
 /**
- * Reads the Graphics Data Descriptor: resolution and window.
+ * Items of the Set Current Defaults instruction per attribute set (GOCA "Set Current Defaults
+ * (SCD) Instruction"): mask bit → [length, order code that sets the same attribute]. Mixes,
+ * precisions and shear have no visible effect in AFP GOCA (code 0: skipped).
+ */
+const SCD_ITEMS = {
+  0x00: { 0: [2, 0x26], 2: [1, 0], 3: [1, 0] },
+  0x01: { 0: [1, 0x18], 1: [1, 0x19], 2: [1, 0x1a], 3: [1, 0x1b] },
+  0x02: { 0: [4, 0x34], 1: [4, 0x33], 2: [1, 0x3a], 3: [1, 0], 4: [1, 0x38], 5: [4, 0] },
+  0x03: { 1: [4, 0x37], 3: [1, 0], 4: [1, 0], 7: [1, 0x29] },
+  0x04: { 4: [1, 0x08], 7: [1, 0x28], 11: [4, 0xa0] },
+  0x0b: { 0: [2, 'p'], 1: [2, 'q'], 2: [2, 'r'], 3: [2, 's'] },
+  0x11: { 0: [2, 'normal'] },
+};
+
+/**
+ * Turns one Set Current Defaults instruction into the orders that set the same attributes; the
+ * graphics processor runs them before the object's orders, and the state they leave is the
+ * drawing default (GOCA "Set Current Defaults"). With FLAGS bit 0 B'0' the items are set to the
+ * standard defaults (no orders). Normal line width (SET X'11', 1440ths of an inch) becomes the
+ * pseudo order 'normalLineWidth'.
+ * @param {Uint8Array} body Instruction data: SET, MASK (2), FLAGS, values.
+ * @returns {{code: number|string, data: Uint8Array}[]} Orders.
+ */
+export function currentDefaults(body) {
+  const set = body[0];
+  const mask = u(body, 1, 2);
+  if (!(body[3] & 0x80)) return [];
+  const out = [];
+  let at = 4;
+  if (set === 0x10) {
+    // Process color attributes: foreground mix, background mix, process color (12–14 bytes).
+    if (mask & 0x8000) at++;
+    if (mask & 0x4000) at++;
+    if (mask & 0x2000) out.push({ code: 0xb2, data: body.subarray(at) });
+    return out;
+  }
+  const items = SCD_ITEMS[set];
+  if (!items) return out;
+  const arc = [];
+  for (let bit = 0; bit < 16 && at < body.length; bit++) {
+    if (!(mask & (0x8000 >> bit))) continue;
+    const [len, code] = items[bit] ?? [0, 0];
+    if (!len) break; // a reserved item: the rest cannot be read
+    const data = body.subarray(at, at + len);
+    at += len;
+    if (code === 'normal') out.push({ code: 'normalLineWidth', data });
+    else if (typeof code === 'string') arc.push([code, data]);
+    else if (code === 0xa0) out.push({ code, data: Uint8Array.of(0, 0, ...data) });
+    else if (code) out.push({ code, data });
+  }
+  if (arc.length) {
+    const d = new Uint8Array(8);
+    d.set([0, 1, 0, 1, 0, 0, 0, 0]); // standard defaults p = q = 1, r = s = 0
+    for (const [key, data] of arc) d.set(data, { p: 0, q: 2, r: 4, s: 6 }[key]);
+    out.push({ code: 0x22, data: d });
+  }
+  return out;
+}
+
+/**
+ * Reads the Graphics Data Descriptor: resolution, window and the Set Current Defaults
+ * instructions (as orders, see currentDefaults).
  * @param {Uint8Array|undefined} d GDD data.
- * @returns {{unitsPerTenInches: number, base: number, xl: number, xr: number, yb: number, yt: number}}
- *   Units and window (graphics coordinates).
+ * @returns {{unitsPerTenInches: number, base: number, xl: number, xr: number, yb: number, yt: number,
+ *   defaults: {code: number, data: Uint8Array}[]}} Units, window (graphics coordinates) and defaults.
  */
 export function readGdd(d) {
-  const out = { base: 0, unitsPerTenInches: 0, xl: 0, xr: 0, yb: 0, yt: 0 };
+  const out = { base: 0, unitsPerTenInches: 0, xl: 0, xr: 0, yb: 0, yt: 0, defaults: [] };
   if (!d) return out;
   let pos = 0;
   while (pos + 2 <= d.length) {
     const code = d[pos];
     const len = d[pos + 1];
     const body = d.subarray(pos + 2, pos + 2 + len);
-    if (code === 0xf6 && body.length >= 18) {
+    if (code === 0x21 && body.length >= 4) {
+      out.defaults.push(...currentDefaults(body));
+    } else if (code === 0xf6 && body.length >= 18) {
       // Window Specification (GOCA, GDD in the MO:DCA environment): FLAGS, reserved, CFORMAT,
       // UBASE, XRESOL, YRESOL, IMXYRES, XLWIND, XRWIND, YBWIND, YTWIND.
       out.base = body[3]; // UBASE (byte 2 is CFORMAT)
@@ -230,12 +293,16 @@ export function markerItems(symbol, cx, cy, hx, hy, color) {
  * @param {(reason: string) => void} ctx.report Records a problem.
  * @param {number} ctx.sourceField Row of the graphics object.
  * @param {string} ctx.fileId File id.
+ * @param {{color: string, spec: object|null}|null} [ctx.defaultColor] Initial color from an
+ *   including Include Object (MO:DCA IOB X'4E').
+ * @param {{code: number|string, data: Uint8Array}[]} [ctx.defaults] Set Current Defaults of the
+ *   GDD as orders (readGdd).
  * @returns {object[]} Paths, glyph runs and images.
  */
 export function runGoca(orders, ctx) {
   const items = [];
   const st = {
-    x: 0, y: 0, color: '#000000', colorSpec: null, lineWidth: 1, area: null, arc: { p: 1, q: 1, r: 0, s: 0 }, cell: 0, image: null,
+    x: 0, y: 0, color: ctx.defaultColor?.color ?? '#000000', colorSpec: ctx.defaultColor?.spec ?? null, lineWidth: 1, area: null, arc: { p: 1, q: 1, r: 0, s: 0 }, cell: 0, image: null,
     // Line attributes (T296): type (null solid, 'invisible' or dash/move lengths in line widths),
     // end, join, and the position in the dash sequence (page units), reset by Move Type orders.
     lineType: null, lineEnd: 'round', lineJoin: 'round', phase: 0,
@@ -313,7 +380,8 @@ export function runGoca(orders, ctx) {
     return true;
   };
   const unknown = new Set();
-  const lineWidthUnits = () => Math.max(1, st.lineWidth * 14.4); // normal line width ≈ 0.01 inch
+  // Normal line width: from Set Current Defaults (1440ths of an inch), else about 0.01 inch.
+  const lineWidthUnits = () => Math.max(1, st.lineWidth * (st.normalLine ?? 14.4));
   const point = (d, at) => [s(d, at, 2), s(d, at + 2, 2)];
   /**
    * Makes a stroked path item with the current line attributes, or null for an invisible line.
@@ -429,7 +497,15 @@ export function runGoca(orders, ctx) {
   // First Graphics Data field of an area or image that is still open: its item is made by the
   // closing order (GEAR, GEIMG), but its orders and data lie in all fields from the opening one.
   let openedIn = null;
-  for (const order of orders) {
+  // Set Current Defaults (GDD): run first; the state they leave is the drawing default.
+  const prelude = (ctx.defaults ?? []).filter((o) => o.code !== 'normalLineWidth');
+  const normal = (ctx.defaults ?? []).findLast?.((o) => o.code === 'normalLineWidth');
+  if (normal && u(normal.data, 0, 2)) st.normalLine = u(normal.data, 0, 2);
+  let dflt = null;
+  const all = prelude.length ? [...prelude, { snapshot: true }, ...orders] : orders;
+  if (!prelude.length) dflt = { ...st };
+  for (const order of all) {
+    if (order.snapshot) { dflt = { ...st }; continue; }
     const { code, data: d, field } = order;
     if (capture) {
       // In a custom pattern definition every order belongs to the pattern; a second Begin
@@ -449,27 +525,27 @@ export function runGoca(orders, ctx) {
       case 0x34: { // GSCA: baseline direction (x, y); AFP GOCA supports 0°, 90°, 180°, 270° (closest is used)
         const x = s(d, 0, 2);
         const y = s(d, 2, 2);
-        st.charAngle = x || y ? ((Math.round(Math.atan2(y, x) / (Math.PI / 2)) * 90) + 360) % 360 : 0;
+        st.charAngle = x || y ? ((Math.round(Math.atan2(y, x) / (Math.PI / 2)) * 90) + 360) % 360 : (dflt?.charAngle ?? 0);
         break;
       }
-      case 0x3a: st.charDir = d[0] >= 1 && d[0] <= 4 ? d[0] : 1; break; // GSCD
+      case 0x3a: st.charDir = d[0] >= 1 && d[0] <= 4 ? d[0] : (dflt?.charDir ?? 1); break; // GSCD
       case 0x38: st.charSet = d[0]; break; // GSCS
-      case 0x18: st.lineType = d[0] in LINE_TYPES ? LINE_TYPES[d[0]] : null; break; // GSLT
+      case 0x18: st.lineType = d[0] === 0 && dflt ? dflt.lineType : d[0] in LINE_TYPES ? LINE_TYPES[d[0]] : null; break; // GSLT
       case 0x20: { // GSCLT: pairs of dash and move lengths (8.8 fixed point); all zero = solid
         const seq = [];
         for (let at = 0; at + 2 <= d.length; at += 2) seq.push(d[at] + d[at + 1] / 256);
         st.lineType = seq.length >= 2 && seq.some((v) => v > 0) ? seq.slice(0, seq.length & ~1) : null;
         break;
       }
-      case 0x1a: st.lineEnd = LINE_ENDS[d[0]] ?? 'round'; break; // GSLE
-      case 0x1b: st.lineJoin = LINE_JOINS[d[0]] ?? 'round'; break; // GSLJ
+      case 0x1a: st.lineEnd = LINE_ENDS[d[0]] ?? dflt?.lineEnd ?? 'round'; break; // GSLE
+      case 0x1b: st.lineJoin = LINE_JOINS[d[0]] ?? dflt?.lineJoin ?? 'round'; break; // GSLJ
       case 0x08: st.patternSet = d[0]; break; // GSPS
       case 0x28: st.pattern = d[0]; break; // GSPT
-      case 0x29: st.marker = d[0]; break; // GSMT
+      case 0x29: st.marker = d[0] || (dflt?.marker ?? 0x01); break; // GSMT (0 = drawing default)
       case 0x37: { // GSMC: cell width and height in GPS units; zero = default, or zero size (NOTDEFLT)
         const w = s(d, 0, 2);
         const h = s(d, 2, 2);
-        st.markerCell = w && h ? [Math.abs(w), Math.abs(h)] : (d[4] & 0x80) ? [0, 0] : null;
+        st.markerCell = w && h ? [Math.abs(w), Math.abs(h)] : (d[4] & 0x80) ? [0, 0] : (dflt?.markerCell ?? null);
         break;
       }
       case 0xc2: case 0x82: { // GMRK, GCMRK: a marker at each point (current position first for GCMRK)
@@ -484,10 +560,16 @@ export function runGoca(orders, ctx) {
         if (pts.length) [st.x, st.y] = pts[pts.length - 1];
         break;
       }
-      case 0x0a: st.color = NAMED_COLORS[gscolValue(d[0])] ?? st.color; st.colorSpec = ocaColorSpec(gscolValue(d[0])); break; // GSCOL
-      case 0x26: st.color = NAMED_COLORS[u(d, 0, 2)] ?? st.color; st.colorSpec = ocaColorSpec(u(d, 0, 2)); break; // GSECOL
+      case 0x0a: // GSCOL; X'00' = drawing default
+        if (d[0] === 0 && dflt) Object.assign(st, { color: dflt.color, colorSpec: dflt.colorSpec });
+        else { st.color = NAMED_COLORS[gscolValue(d[0])] ?? st.color; st.colorSpec = ocaColorSpec(gscolValue(d[0])); }
+        break;
+      case 0x26: // GSECOL; X'0000' = drawing default
+        if (u(d, 0, 2) === 0 && dflt) Object.assign(st, { color: dflt.color, colorSpec: dflt.colorSpec });
+        else { st.color = NAMED_COLORS[u(d, 0, 2)] ?? st.color; st.colorSpec = ocaColorSpec(u(d, 0, 2)); }
+        break;
       case 0xb2: st.color = extendedColor(d) ?? st.color; st.colorSpec = extendedColorSpec(d) ?? st.colorSpec; break; // GSPCOL (process color)
-      case 0x19: st.lineWidth = d[0] || 1; break; // GSLW
+      case 0x19: st.lineWidth = d[0] || (dflt?.lineWidth ?? 1); break; // GSLW (0 = drawing default)
       case 0x11: st.lineWidth = d[0] + (d[1] ?? 0) / 256; break; // GSFLW
       case 0x21: [st.x, st.y] = point(d, 0); break; // GSCP
       case 0x22: st.arc = { p: s(d, 0, 2), q: s(d, 2, 2), r: s(d, 4, 2), s: s(d, 6, 2) }; break; // GSAP
@@ -495,6 +577,8 @@ export function runGoca(orders, ctx) {
         const frac = (at) => (d.length >= 8 ? u(d, at, 2) / 65536 : 0);
         st.cellW = Math.abs(s(d, 0, 2) + frac(4));
         st.cell = Math.abs(s(d, 2, 2) + frac(6));
+        // A cell of zero size is the drawing default.
+        if (!st.cellW && !st.cell && dflt) Object.assign(st, { cellW: dflt.cellW, cell: dflt.cell });
         break;
       }
       case 0x68: // GBAR: flags bit 1 draw the boundary, bit 2 nonzero winding (else alternate)
@@ -782,6 +866,8 @@ async function renderGoca(r, file, row, env, origin, areaOverride = null) {
   const items = runGoca(orders, {
     k,
     pelK,
+    defaultColor: area.defaultColor ?? env.defaultColor ?? null,
+    defaults: gdd.defaults,
     font: (lid) => fonts.get(lid) ?? null,
     toPage: (gx, gy) => turn(lx + (gx - gdd.xl) * kx, ly + (gdd.yt - gy) * ky),
     sourceField: row,

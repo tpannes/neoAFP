@@ -208,6 +208,17 @@ export async function readObjectArea(file, objectRow, env, override = null) {
 }
 
 /**
+ * Color of a Color Specification triplet's data (MO:DCA X'4E', after length and identifier).
+ * @param {Uint8Array|null|undefined} body Triplet data.
+ * @returns {{color: string, spec: object|null}|null} Color as #rrggbb and as given, or null.
+ */
+export function specifiedColor(body) {
+  if (!body || body.length < 11) return null;
+  const color = extendedColor(body);
+  return color ? { color, spec: extendedColorSpec(body) } : null;
+}
+
+/**
  * Reads how an area is colored before its content (MO:DCA OBD and PGD triplets; IPDS "Area
  * Coloring Triplet Considerations"): a Color Specification X'4E' colors the whole area, a
  * Presentation Space Reset Mixing X'70' with BgMxFlag B'1' resets it to color of medium; the
@@ -327,6 +338,8 @@ async function renderText(r, file, row, env, origin) {
   const defaultFont = fonts.values().next().value;
   const { segments, rules } = runPtoca(parts, {
     k: kx,
+    // Initial color given by an including Include Object (MO:DCA IOB X'4E', e.g. on a page segment).
+    defaultColor: env.defaultColor ?? null,
     suppressed: env.suppressed ?? null,
     font: (lid) => fonts.get(lid) ?? defaultFont,
     report: (code, params) => r.report({ severity: 'warning', code, fileId: file.id, offset: index.offset[row], params: { file: file.path, ...params } }),
@@ -409,9 +422,9 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
         items.push(...await renderText(r, file, row, env, origin));
       } else if (id === ID.IPS || id === ID.IPO) {
         if (depth > 4) continue;
-        const inc = decodeInclude(await fieldData(file, row));
+        const inc = decodeInclude(await fieldData(file, row), id === ID.IPS ? 14 : 16);
         const type = id === ID.IPS ? 'pageSegment' : 'overlay';
-        const entry = await r.catalog.lookup(type, inc.name, r.lookupContext);
+        const entry = await r.catalog.lookup(type, inc.name, r.lookupContext, inc.fullName);
         const at = { x: origin.x + inc.x * env.kx, y: origin.y + inc.y * env.ky };
         if (!entry) {
           r.missing(type, inc.name, file);

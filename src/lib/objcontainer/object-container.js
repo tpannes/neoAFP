@@ -12,12 +12,13 @@
 import { collectFields, concat, fieldData, childRows } from '../modca/access.js';
 import { u, toPageUnits } from '../modca/bytes.js';
 import { decodeIOB, decodeBeginName, readCommonTriplets } from '../modca/structures.js';
-import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor } from '../render/page-renderer.js';
+import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor, specifiedColor } from '../render/page-renderer.js';
 import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
 import { isFontOid, OID_METADATA } from './object-types.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
+import { colorSpecField } from '../render/color-spec.js';
 
 const BOC = 0xd3a892;
 const OCD = 0xd3ee92;
@@ -139,9 +140,11 @@ export function pdfPageSize(d) {
  * @param {{file: object, row: number}} source Field that placed the object (for links and messages).
  * @param {number} pdfPage PDF page to show (1-based).
  * @param {{x: number, y: number}|null} [resolution] Image Resolution (X'9A') of the including IOB, in dpi.
+ * @param {{color: string, spec: object|null}|null} [defaultColor] Color Specification (X'4E') of the
+ *   including IOB.
  * @returns {Promise<object[]>} Render items.
  */
-async function renderContainerContent(r, file, row, area, source, pdfPage = 1, resolution = null) {
+async function renderContainerContent(r, file, row, area, source, pdfPage = 1, resolution = null, defaultColor = null) {
   const c = await readContainer(file, row);
   // Metadata Objects are not presentation objects (MO:DCA "Metadata Objects in AFP").
   if (c.oid === OID_METADATA) return [];
@@ -168,7 +171,13 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
     const xRes = given?.x ?? (c.format === 'tiff' ? hdr.xRes : deviceResolution(r));
     const yRes = given?.y ?? (c.format === 'tiff' ? hdr.yRes : deviceResolution(r));
     const place = placeInArea(area, hdr.width * 1440 / (xRes || 96), hdr.height * 1440 / (yRes || 96));
-    return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, imageRef: `${file.id}:${row}`, colorSpace: c.format, pixelSpace: imagePixelSpace(c.bytes, c.format), ...base }];
+    // Default color (IOB X'4E', else the CDD's): bilevel images draw their points in it,
+    // grayscale images are "grayscaled" in it (MO:DCA IOB, CDD); other images ignore it.
+    const pixelSpace = imagePixelSpace(c.bytes, c.format);
+    const color = defaultColor ?? await containerColor(file, row);
+    const tint = color && (hdr.bilevel ? { imageColor: color.color } : pixelSpace === 'gray' ? { grayTint: color.color } : null);
+    return [{ type: 'image', rect: place.rect, clip: place.clip, rotation: area.rotation ?? 0, imageRef: `${file.id}:${row}`, colorSpace: c.format, pixelSpace,
+      ...(tint ? { ...tint, ...colorSpecField(color.spec) } : {}), ...base }];
   }
   if (c.format === 'jpeg2000') {
     // JPEG 2000 (T311): drawn by pdf.js from a one-page image PDF (workspace getEmbeddedObjectBytes).
@@ -189,11 +198,32 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
  * @returns {Promise<{x: number, y: number}|null>} Resolution in dpi.
  */
 async function containerResolution(file, row) {
+  return (await cddTriplets(file, row))?.imageResolution ?? null;
+}
+
+/**
+ * Color Specification triplet X'4E' on the container's CDD: the default color of a bilevel or
+ * grayscale image (MO:DCA CDD).
+ * @param {object} file File record.
+ * @param {number} row Row of Begin Object Container.
+ * @returns {Promise<{color: string, spec: object|null}|null>} Color, or null.
+ */
+async function containerColor(file, row) {
+  return specifiedColor((await cddTriplets(file, row))?.colorSpecification);
+}
+
+/**
+ * Triplets of the Container Data Descriptor in the container's object environment group.
+ * @param {object} file File record.
+ * @param {number} row Row of Begin Object Container.
+ * @returns {Promise<object|null>} Common triplet values, or null without a CDD.
+ */
+async function cddTriplets(file, row) {
   const oeg = childRows(file.index, row).find((c) => file.index.id[c] === 0xd3a8c7);
   if (oeg === undefined) return null;
   const cdd = childRows(file.index, oeg).find((c) => file.index.id[c] === 0xd3a692);
   if (cdd === undefined) return null;
-  return readCommonTriplets((await fieldData(file, cdd)).subarray(12)).imageResolution ?? null;
+  return readCommonTriplets((await fieldData(file, cdd)).subarray(12));
 }
 
 /**
@@ -224,7 +254,8 @@ async function renderContainer(r, file, row, env, origin, areaOverride = null) {
 async function renderIncludeObject(r, file, row, env, origin) {
   const iob = decodeIOB(await fieldData(file, row));
   const type = OBJECT_TYPES[iob.objectType] ?? 'objectContainer';
-  const entry = await r.catalog.lookup(type, iob.name, r.lookupContext)
+  const fullName = iob.names?.[0x01] ?? null; // FQN X'01': the full name replaces the 8-character one
+  const entry = await r.catalog.lookup(type, iob.name, r.lookupContext, fullName)
     ?? (type !== 'objectContainer' ? null : await r.catalog.lookup('truetypeFont', iob.name, r.lookupContext));
   const fx = iob.units ? toPageUnits(iob.units.xBase, iob.units.xUnits) : env.kx;
   const fy = iob.units ? toPageUnits(iob.units.yBase, iob.units.yUnits) : env.ky;
@@ -241,13 +272,18 @@ async function renderIncludeObject(r, file, row, env, origin) {
     return [{ type: 'placeholder', rect: { x: origin.x + area.x, y: origin.y + area.y, width: area.width ?? 1440, height: area.height ?? 1440 }, reason: 'missingResource', resourceName: iob.name, resourceType: type, sourceField: row, fileId: file.id }];
   }
   const target = r.getFile(entry.fileId);
+  // Color Specification X'4E' on the IOB: the initial color of the included page segment, text,
+  // graphics or bar code, and the color of bilevel (and grayscale container) images (MO:DCA IOB).
+  area.defaultColor = specifiedColor(iob.colorSpecification);
   // Without a Mapping Option triplet on the IOB, the object's own mapping applies (MO:DCA IOB semantics).
   area.mappingOption ??= (await readObjectArea(target, entry.beginRow, env))?.mappingOption ?? null;
   if (type === 'objectContainer') {
-    return renderContainerContent(r, target, entry.beginRow, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, iob.pdfPage ?? 1, iob.imageResolution ?? null);
+    return renderContainerContent(r, target, entry.beginRow, { ...area, x: origin.x + area.x, y: origin.y + area.y }, { file, row }, iob.pdfPage ?? 1,
+      iob.imageResolution ?? null, area.defaultColor);
   }
   if (type === 'pageSegment' || type === 'overlay') {
-    return renderContent(r, target, entry.beginRow, env, { x: origin.x + area.x, y: origin.y + area.y }, 1);
+    const segEnv = area.defaultColor && type === 'pageSegment' ? { ...env, defaultColor: area.defaultColor } : env;
+    return renderContent(r, target, entry.beginRow, segEnv, { x: origin.x + area.x, y: origin.y + area.y }, 1);
   }
   const renderer = objectRendererFor(target.index.id[entry.beginRow]);
   if (!renderer) return [];

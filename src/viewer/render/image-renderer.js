@@ -44,16 +44,62 @@ function opaqueAlpha(bitmap) {
 }
 
 /**
+ * Reads "#rrggbb" as [r, g, b].
+ * @param {string|null|undefined} hex Color.
+ * @returns {[number, number, number]|null} Components, or null.
+ */
+function rgbOf(hex) {
+  return typeof hex === 'string' && /^#[0-9a-f]{6}$/i.test(hex) ? [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) : null;
+}
+
+/**
+ * Draws a grayscale image in a color (MO:DCA Color Specification on an Include Object or CDD,
+ * "grayscale: … the color that is to be grayscaled"): 0 % (white) stays color of medium, 100 %
+ * (black) becomes the color, in between proportionally.
+ * @param {CanvasImageSource & {width: number, height: number}} image Grayscale image.
+ * @param {string} hex Color.
+ * @returns {CanvasImageSource} Tinted image.
+ */
+function tinted(image, hex) {
+  const [cr, cg, cb] = rgbOf(hex) ?? [0, 0, 0];
+  const canvas = makeCanvas(image.width, image.height);
+  const ctx = canvas.getContext('2d');
+  ctx.drawImage(image, 0, 0);
+  const img = ctx.getImageData(0, 0, image.width, image.height);
+  const d = img.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const w = d[i] / 255; // gray level: 1 = white
+    d[i] = cr + (255 - cr) * w;
+    d[i + 1] = cg + (255 - cg) * w;
+    d[i + 2] = cb + (255 - cb) * w;
+  }
+  ctx.putImageData(img, 0, 0);
+  return canvas;
+}
+
+/**
  * Turns pixel data from the worker into a drawable image.
  * @param {object} px Pixels from getImagePixels.
+ * @param {{color?: string|null, tint?: string|null}} [options] color: color of the significant
+ *   points of a bilevel image (IDD or Include Object); tint: color that a grayscale image is drawn
+ *   in (Include Object or CDD Color Specification: black → the color, white → paper).
  * @returns {Promise<CanvasImageSource|null>} Image.
  */
-async function toDrawable(px) {
-  if (px.tiles) return composeTiles(px);
+async function toDrawable(px, { color = null, tint = null } = {}) {
+  if (px.tiles) return composeTiles(px, color);
   if (px.encodedBytes || px.jpegBytes) {
     const bytes = px.encodedBytes ?? px.jpegBytes;
     const bitmap = await createImageBitmap(new Blob([bytes], { type: px.mimeType ?? 'image/jpeg' }));
-    return px.mimeType === 'image/png' ? opaqueAlpha(bitmap) : bitmap;
+    const image = px.mimeType === 'image/png' ? opaqueAlpha(bitmap) : bitmap;
+    return tint ? tinted(image, tint) : image;
+  }
+  if (px.rgba && tint) {
+    const canvas = makeCanvas(px.width, px.height);
+    const ctx = canvas.getContext('2d');
+    const img = ctx.createImageData(px.width, px.height);
+    img.data.set(px.rgba);
+    ctx.putImageData(img, 0, 0);
+    return tinted(canvas, tint);
   }
   if (!px.width || !px.height) return null;
   const canvas = makeCanvas(px.width, px.height);
@@ -63,7 +109,7 @@ async function toDrawable(px) {
     img.data.set(px.rgba);
   } else if (px.bilevel) {
     const { bits, rowBytes } = px.bilevel;
-    const [r, g, b] = px.color ?? [0, 0, 0];
+    const [r, g, b] = rgbOf(color) ?? px.color ?? [0, 0, 0];
     for (let y = 0; y < px.height; y++) {
       for (let x = 0; x < px.width; x++) {
         if ((bits[y * rowBytes + (x >> 3)] >> (7 - (x & 7))) & 1) {
@@ -128,9 +174,10 @@ async function combinePlanes(t) {
  * Builds one image from IOCA tiles (RGBA, bilevel, JPEG or one JPEG per color band), applying
  * transparency masks.
  * @param {{width: number, height: number, tiles: object[]}} px Image from getImagePixels.
+ * @param {string|null} [color] Color of bilevel points (a tile's Tile Set Color wins).
  * @returns {Promise<CanvasImageSource|null>} Composed image.
  */
-async function composeTiles(px) {
+async function composeTiles(px, color = null) {
   if (!px.width || !px.height) return null;
   const canvas = makeCanvas(px.width, px.height);
   const ctx = canvas.getContext('2d');
@@ -164,12 +211,16 @@ async function composeTiles(px) {
       const padX = t.encodedBytes ? (t.x ?? 0) % (8 * r) : 0;
       const padY = t.encodedBytes ? (t.y ?? 0) % (8 * r) : 0;
       tctx.drawImage(source, -padX, -padY, source.width * r, source.height * r);
+    } else if (t.solid) {
+      // Solid Fill Rectangle: the whole tile in its Tile Set Color, else the bilevel color.
+      tctx.fillStyle = t.color ?? color ?? '#000000';
+      tctx.fillRect(0, 0, w, h);
     } else {
       const source = makeCanvas(t.width, t.height);
       const sctx = source.getContext('2d');
       const img = sctx.createImageData(t.width, t.height);
       if (t.rgba) img.data.set(t.rgba.subarray(0, img.data.length));
-      else if (t.bilevel) paintBits(img, t.bilevel, t.width, t.height, [0, 0, 0]);
+      else if (t.bilevel) paintBits(img, t.bilevel, t.width, t.height, rgbOf(t.color) ?? rgbOf(color) ?? [0, 0, 0]);
       sctx.putImageData(img, 0, 0);
       tctx.drawImage(source, 0, 0, w, h);
     }
@@ -211,11 +262,13 @@ registerItemRenderer('image', async (ctx, item, renderer) => {
     }
     return;
   }
-  if (!cache.has(item.imageRef)) {
-    cache.set(item.imageRef, renderer.client.request({ method: 'getImagePixels', args: [item.imageRef], priority: 'high' })
-      .then(toDrawable).catch(() => null));
+  // The same image can be included with different colors (Include Object Color Specification).
+  const key = `${item.imageRef}|${item.imageColor ?? ''}|${item.grayTint ?? ''}`;
+  if (!cache.has(key)) {
+    cache.set(key, renderer.client.request({ method: 'getImagePixels', args: [item.imageRef], priority: 'high' })
+      .then((px) => toDrawable(px, { color: item.imageColor ?? null, tint: item.grayTint ?? null })).catch(() => null));
   }
-  const image = await cache.get(item.imageRef);
+  const image = await cache.get(key);
   if (!image) return;
   const { x, y, width, height } = item.rect;
   ctx.save();
