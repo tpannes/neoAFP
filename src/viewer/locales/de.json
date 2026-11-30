@@ -16,6 +16,8 @@
     "about.title": "Über neoAFP",
     "about.version": "Version {version}",
     "about.author": "Autor",
+    "about.contact": "Kontakt",
+    "about.showEmail": "E-Mail-Adresse anzeigen",
     "about.source": "Quellcode",
     "about.aiTitle": "Zu 100 % mit KI entwickelt",
     "about.aiText": "neoAFP wurde vollständig von einer KI geschrieben: Der gesamte Code, die Tests und die Dokumentation stammen von Claude Opus (Anthropic), unter Anleitung des Autors.",

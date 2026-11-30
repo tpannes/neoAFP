@@ -69,9 +69,12 @@ export function svgFontFamilies(text) {
   const out = new Set();
   // As an attribute (font-family="…") or a CSS property (font-family: …, in style attributes and
   // style elements; names may be quoted).
-  for (const m of text.matchAll(/font-family\s*(?:=\s*(["'])([^"']*)\1|:\s*([^;>}"]+))/gi)) {
-    for (const name of (m[2] ?? m[3]).split(',')) {
-      const n = name.trim().replace(/^'|'$/g, '').trim();
+  // Attribute values may hold names in the other kind of quotes (font-family="'A B',serif",
+  // font-family='"A B",serif'); CSS values stop at ; } or the end of a style attribute (T435).
+  const unq = (v) => v.replace(/&quot;/g, '"').replace(/&apos;/g, "'");
+  for (const m of text.matchAll(/font-family\s*(?:=\s*(?:"([^"]*)"|'([^']*)')|:\s*((?:"[^"]*"|'[^']*'|[^;>}"'])+))/gi)) {
+    for (const name of unq(m[1] ?? m[2] ?? m[3]).split(',')) {
+      const n = name.trim().replace(/^(["'])(.*)\1$/, '$2').trim();
       if (n && !GENERIC.has(n.toLowerCase())) out.add(n);
     }
   }

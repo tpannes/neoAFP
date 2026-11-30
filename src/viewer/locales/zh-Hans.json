@@ -16,6 +16,8 @@
     "about.title": "关于 neoAFP",
     "about.version": "版本 {version}",
     "about.author": "作者",
+    "about.contact": "联系方式",
+    "about.showEmail": "显示电子邮件地址",
     "about.source": "源代码",
     "about.aiTitle": "100 % 由 AI 开发",
     "about.aiText": "neoAFP 完全由 AI 编写：所有代码、测试和文档均由 Claude Opus (Anthropic) 在作者指导下创建。",

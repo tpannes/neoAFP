@@ -19,6 +19,11 @@ import { VERSION } from '../../version.js';
 const AUTHOR = 'Timo Pannes';
 /** The author's LinkedIn profile. */
 const AUTHOR_URL = 'https://www.linkedin.com/in/timo-pannes';
+/**
+ * Contact address in parts, reversed: it is put together only when the visitor asks for it, so
+ * address harvesters that read the page source do not find it (no fallback without JavaScript).
+ */
+const CONTACT_PARTS = ['de', 'posteo', 'neoafp'];
 /** Source code of this version (AGPL section 13). */
 const SOURCE_URL = 'https://github.com/tpannes/neoAFP';
 /** Full text of the license: the LICENSE file at the app's root (three levels above this module). */
@@ -104,7 +109,20 @@ export class AboutDialog extends HTMLElement {
     author.rel = 'noopener';
     const authorCell = el('dd');
     authorCell.append(author);
-    facts.append(el('dt', '', t('about.author')), authorCell, el('dt', '', t('about.source')), sourceCell);
+    const contactCell = el('dd');
+    const reveal = el('button', 'link-button', t('about.showEmail'));
+    reveal.type = 'button';
+    reveal.addEventListener('click', () => {
+      const [tld, domain, user] = CONTACT_PARTS;
+      const address = `${user}${String.fromCharCode(64)}${domain}.${tld}`;
+      const mail = el('a', '', address);
+      mail.href = `mailto:${address}`;
+      reveal.replaceWith(mail);
+      mail.focus();
+    });
+    contactCell.append(reveal);
+    facts.append(el('dt', '', t('about.author')), authorCell, el('dt', '', t('about.contact')), contactCell,
+      el('dt', '', t('about.source')), sourceCell);
     const ai = el('section', 'about-ai');
     ai.append(el('h3', '', t('about.aiTitle')), el('p', '', t('about.aiText')), el('p', '', t('about.aiReview')));
     const license = el('section', 'about-license');

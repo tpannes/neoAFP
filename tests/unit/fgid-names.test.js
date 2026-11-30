@@ -27,3 +27,12 @@ test('registered FGIDs are named, others stay a number', () => {
   assert.deepEqual(fgid(0xfff0), { name: 'FGID', value: 0xfff0 });
   assert.ok(FGID_TYPEFACES.size > 700);
 });
+
+test('two-column registry lines, entries without decimal numbers and long names are read (T436, re-review N5)', () => {
+  assert.equal(fgid(30).note, 'Symbol (Format, Math Symbol Set, Symbol Set, Symbol Set OS/6) (Upright, Medium, Normal)');
+  assert.equal(fgid(222).note, 'Gothic Text (Upright, Medium, Normal)');
+  assert.equal(fgid(230).note, 'Gothic Text (Upright, Medium, Normal)');
+  assert.equal(fgid(233).note, 'Matrix Courier (Upright, Medium, Expanded)');
+  assert.equal(fgid(218).note, undefined, 'reserved');
+  assert.equal(FGID_TYPEFACES.size, 782);
+});

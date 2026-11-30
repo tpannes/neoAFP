@@ -103,6 +103,45 @@ function ccLines(head) {
   return { lines: lines.length, structuredFields: fields };
 }
 
+/** Line ends (CR, LF, EBCDIC NL and LF) and padding (zero, EBCDIC blank) between fields. */
+const LINE_ENDS = new Set([0x0d, 0x0a, 0x15, 0x25]);
+const SEPARATORS = new Set([...LINE_ENDS, 0x00, 0x40]);
+
+/**
+ * Skips the structured fields at the start of the data (and the separators between them) and
+ * tells where something else begins.
+ * @param {Uint8Array} head First bytes of the file.
+ * @returns {number|null} Position of the first byte that is neither a structured field nor a
+ *   separator, or null if the bytes read hold only structured fields.
+ */
+function afterLeadingFields(head) {
+  let pos = 0;
+  while (pos < head.length) {
+    const b = head[pos];
+    if (b === 0x5a) {
+      if (pos + 3 > head.length) return null;
+      const len = (head[pos + 1] << 8) | head[pos + 2];
+      if (len < 8) return pos;
+      pos += 1 + len;
+      // A field that runs past the bytes read: still AFP as far as we can tell.
+      if (pos > head.length) return null;
+    } else if (SEPARATORS.has(b)) {
+      // A run of separators followed by another field (or the end of the bytes read) separates
+      // fields; otherwise a line of text starts after its last line end, with its carriage
+      // control (a blank is the control "single space").
+      let lineStart = pos;
+      while (pos < head.length && SEPARATORS.has(head[pos])) {
+        if (LINE_ENDS.has(head[pos])) lineStart = pos + 1;
+        pos++;
+      }
+      if (pos < head.length && head[pos] !== 0x5a) return lineStart;
+    } else {
+      return pos;
+    }
+  }
+  return null;
+}
+
 /**
  * Looks at the first bytes of a file to recognize non-MO:DCA content.
  * @param {import('../io/byte-source.js').ByteSource} source File to check.
@@ -119,7 +158,14 @@ export async function sniffFile(source) {
   }
   // A stand-alone ICC profile: signature 'acsp' at byte 36 of its header (ICC.1, T308).
   if (head.length >= 132 && String.fromCharCode(...head.subarray(36, 40)) === 'acsp') return result('iccProfile');
-  if (head[0] === 0x5a) return { isAfp: true, kind: null, skipReason: null };
+  if (head[0] === 0x5a) {
+    // Structured fields first, then line data (e.g. a NOP before the lines of a mixed-mode file,
+    // Line Data Reference ch. 4): mixed mode, not AFP (T434). Separators between fields (CR, LF,
+    // NL, blank or zero padding) keep a file AFP.
+    const rest = afterLeadingFields(head);
+    if (rest !== null && ccLines(head.subarray(rest))) return result('unsupported:mixedMode');
+    return { isAfp: true, kind: null, skipReason: null };
+  }
   // X'5A' read as EBCDIC 273 is "Ü", which Latin-1 stores as X'DC'; X'D3' becomes X'4C'.
   if (head[0] === 0xdc && head[3] === 0x4c) return result('notRecognized', 'unknownEncoding');
   const rdw = rdwRecords(head);

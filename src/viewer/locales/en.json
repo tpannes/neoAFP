@@ -16,6 +16,8 @@
     "about.title": "About neoAFP",
     "about.version": "Version {version}",
     "about.author": "Author",
+    "about.contact": "Contact",
+    "about.showEmail": "Show email address",
     "about.source": "Source code",
     "about.aiTitle": "100 % developed by AI",
     "about.aiText": "neoAFP was written entirely by AI: all code, tests and documentation were created by Claude Opus (Anthropic), guided by the author.",

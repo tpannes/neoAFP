@@ -91,3 +91,12 @@ test('SVG fonts: families are found and AFP font resources are embedded (T425, e
   assert.match(text, /font-family:"MAPPED FONT"/);
   assert.match(text, /font-family:"Corporate Sans"/);
 });
+
+test('font-family values with names in quotes find the same font (T435, re-review N4)', async () => {
+  const { svgFontFamilies } = await import('../../src/lib/objcontainer/svg.js');
+  for (const tag of ['<text font-family="Liberation Sans,serif">', '<text font-family="\'Liberation Sans\',serif">',
+    '<text font-family=\'"Liberation Sans", serif\'>', '<text font-family="&quot;Liberation Sans&quot;">']) {
+    assert.deepEqual(svgFontFamilies(tag), ['Liberation Sans'], tag);
+  }
+  assert.deepEqual(svgFontFamilies('<style>text{font-family:"Corp Sans",sans-serif}</style>'), ['Corp Sans']);
+});

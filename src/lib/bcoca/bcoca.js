@@ -727,6 +727,26 @@ function placer(at, rotation) {
 }
 
 /**
+ * The module width of a symbol in page units. With a desired symbol width (BSD bytes 10–11) the
+ * module width of the request is ignored: the desired width divided by the symbol's width in
+ * modules, rounded **down** to whole device pels, so the widest symbol that fits is drawn (BCOCA
+ * "Desired symbol width", T432); otherwise the requested module width rounded to the nearest
+ * whole pel (BCOCA FAQ "Recommended Module-Width-to-Pel Algorithm", T430). At least one pel.
+ * @param {BarcodeDescriptor & {deviceResolution?: number}} bsd Descriptor.
+ * @param {number} requested Module width from the descriptor or the default, in page units.
+ * @param {number} modules Symbol width in modules (narrow elements).
+ * @param {number|null} pel Page units per device pel, or null (no rounding).
+ * @returns {number} Module width in page units.
+ */
+export function moduleWidth(bsd, requested, modules, pel) {
+  if (bsd.desiredWidth > 0 && modules > 0) {
+    const target = bsd.desiredWidth / modules;
+    return pel ? Math.max(1, Math.floor(target / pel + 1e-9)) * pel : target;
+  }
+  return pel ? Math.max(1, Math.round(requested / pel)) * pel : requested;
+}
+
+/**
  * Lays out a linear symbol as page items.
  * @param {import('./symbologies/linear.js').LinearSymbol & {bearer?: string}} sym Symbol.
  * @param {BarcodeDescriptor} bsd Descriptor.
@@ -737,13 +757,9 @@ function placer(at, rotation) {
  * @returns {object[]} Items.
  */
 export function layoutLinear(sym, bsd, bsa, place, rotation, src) {
-  let X = (bsd.moduleMils ?? defaultModuleMils(bsd)) * 1.44;
-  // Desired symbol width (BSD bytes 10–11) replaces the module width when given.
-  if (bsd.desiredWidth > 0 && sym.width > 0) X = bsd.desiredWidth / sym.width;
-  // Device pels (BCOCA FAQ, "Recommended Module-Width-to-Pel Algorithm"): the narrow module is
-  // rounded to whole pels first, then every bar and space as a multiple of it (T430).
   const pel = bsd.deviceResolution ? 1440 / bsd.deviceResolution : null;
-  if (pel) X = Math.max(1, Math.round(X / pel)) * pel;
+  const X = moduleWidth(bsd, (bsd.moduleMils ?? defaultModuleMils(bsd)) * 1.44, sym.width, pel);
+  // Every bar and space is a whole number of pels, as a multiple of the narrow module (BCOCA FAQ).
   const snap = (v) => (pel ? Math.round(v / pel) * pel : v);
   const ox = bsa.x * bsd.unit;
   const oy = bsa.y * bsd.unit;
@@ -866,9 +882,8 @@ function rowTops(sym, bsd, X) {
  */
 export function layoutMatrix(sym, bsd, bsa, place, src, rotation = 0) {
   const mils = (bsd.moduleMils ?? ({ 0x1c: 21, 0x1e: 14, 0x26: 14, 0x24: 10 }[bsd.type] ?? 12)) * 1.44;
-  // Modules of whole device pels (BCOCA FAQ, T430).
   const pel = bsd.deviceResolution ? 1440 / bsd.deviceResolution : null;
-  const X = pel ? Math.max(1, Math.round(mils / pel)) * pel : mils;
+  const X = moduleWidth(bsd, mils, sym.cols, pel);
   const tops = rowTops(sym, bsd, X);
   const ox = bsa.x * bsd.unit;
   const oy = bsa.y * bsd.unit;

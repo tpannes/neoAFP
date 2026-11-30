@@ -19,7 +19,7 @@
 
 import { parseXml } from './xmp.js';
 import { fieldRegistry } from '../modca/registry/index.js';
-import { fieldData } from '../modca/access.js';
+import { fieldData, mergeSegments } from '../modca/access.js';
 
 const BPG = 0xd3a8af;
 const EPG = 0xd3a9af;
@@ -193,36 +193,48 @@ async function find(file, range, what) {
   const id = controls ? null : fieldId(what.id);
   if (!controls && id === null) return `unknown AFPId ${what.id}`;
   let n = 0;
-  for (let r = range.from; r <= range.to; r++) {
-    if (!controls) {
-      if (index.id[r] === id && ++n === what.count) return { row: r, at: 0 };
-      continue;
+  if (!controls) {
+    for (let r = range.from; r <= range.to; r++) if (index.id[r] === id && ++n === what.count) return { row: r, at: 0 };
+    return `${what.id} ${what.count} not found`;
+  }
+  // PTOCA controls are counted in the text as PTOCA reads it: a segmented PTX joined (T433).
+  const ptx = [];
+  for (let r = range.from; r <= range.to; r++) if (index.id[r] === PTX) ptx.push({ row: r, id: PTX, data: await fieldData(file, r) });
+  for (const m of mergeSegments(ptx, index)) {
+    for (const at of controlPositions(m.data, controls)) {
+      if (++n !== what.count) continue;
+      // The physical field that holds the control; positions count from its introducer (a range
+      // may run on into the next segment: the joined data are continuous).
+      const seg = m.segments.findLast((x) => x.start <= at) ?? m.segments[0];
+      return { row: seg.row, at: introducer(index, seg.row) + at - seg.start };
     }
-    if (index.id[r] !== PTX) continue;
-    for (const at of controlPositions(await fieldData(file, r), controls)) if (++n === what.count) return { row: r, at: introducer(index, r) + at };
   }
   return `${what.id} ${what.count} not found`;
 }
 
 /**
- * Positions of PTOCA control sequences of given function types in PTX data.
+ * Positions of PTOCA control sequences of given function types in PTX data: where the control
+ * starts, which is its X'2BD3' prefix when it is not chained and its length byte when it is
+ * (AFPC-0018: the offset counts from the start of the indexed object, T433).
  * @param {Uint8Array} d PTX data.
  * @param {number[]} types Function types.
- * @returns {number[]} Byte positions (of the X'2BD3' prefix, or of the control in a chain).
+ * @returns {number[]} Byte positions.
  */
 function controlPositions(d, types) {
   const out = [];
   let chained = false;
+  let prefixAt = null;
   for (let pos = 0; pos < d.length;) {
     if (!chained) {
-      if (d[pos] === 0x2b && d[pos + 1] === 0xd3) { pos += 2; chained = true; continue; }
+      if (d[pos] === 0x2b && d[pos + 1] === 0xd3) { prefixAt = pos; pos += 2; chained = true; continue; }
       pos++;
       continue;
     }
     const len = d[pos];
     const type = d[pos + 1];
     if (len < 2) break;
-    if (types.includes(type)) out.push(pos);
+    if (types.includes(type)) out.push(prefixAt ?? pos);
+    prefixAt = null;
     pos += len;
     chained = (type & 1) === 1;
     if ((type & 0xfe) === 0x6a) chained = false; // UCT: code points follow

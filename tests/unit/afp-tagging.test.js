@@ -62,3 +62,38 @@ test('tags are resolved after the MO in its page and marked on the page', async 
   const fields = await ws.getTaggingHighlight(f.id, [fig.tags[0].target]);
   assert.deepEqual(fields.rows, [rowOf(0xd3a8bb), rowOf(0xd3a8bb) + 1, rowOf(0xd3a9bb)]);
 });
+
+/**
+ * A page with an AFPT object that tags `length` bytes from `offset` after AMB 1, and text data
+ * given as one or two PTX fields (the first with the segmentation flag).
+ * @param {number[]} data PTX data.
+ * @param {number} offset Offset bytes.
+ * @param {number|null} [split] Split position, or null for one field.
+ * @returns {Promise<string>} The marked characters.
+ */
+async function markedAfterAmb(data, offset, split = null) {
+  const xml = `<DocumentObjectModel xmlns="${NS}" version="1.0" method="Index"><DOMNode did="1"><SemanticProperties><NodeType>P</NodeType></SemanticProperties>
+    <AFPTag tid="1"><IndexElement AFPId="AMB" count="1"/><Offset bytes="${offset}" length="1"/></AFPTag></DOMNode></DocumentObjectModel>`;
+  const oid = triplet(0x10, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x06, 0x07, 0x2b, 0x12, 0x00, 0x04, 0x01, 0x01, 67, ...Array(7).fill(0));
+  const mo = bytes(field(ID.BOC, bytes(ebcdic('MO000001', 8), oid)), field(ID.OCD, metadataObject(xml, { format: 'AFPT' })), field(ID.EOC, ebcdic('MO000001', 8)));
+  const d = Uint8Array.from(data);
+  const ptx = split === null ? field(ID.PTX, d) : bytes(field(ID.PTX, d.subarray(0, split), { segmented: true }), field(ID.PTX, d.subarray(split)));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(documentOf('TAGDOC', group(ID.BPG, 'PAGE0001', environmentGroup(), mo, group(ID.BPT, 'TXT1', ptx))), 'tag.afp')], 'file');
+  const [packet] = await ws.getXmp(f.id);
+  const target = packet.tagging.nodes[0].tags[0].target;
+  assert.ok(!target.error, target.error);
+  const mark = await ws.getTaggingHighlight(f.id, [target]);
+  const { items } = await ws.getRenderModel(f.id, 1);
+  return mark.runs.map(([i, a, b]) => items[i].text.slice(a, b)).join('');
+}
+
+test('offsets after a PTOCA control count from its prefix, also in a segmented PTX (T433, re-review N2)', async () => {
+  // Unchained AMB: 2B D3 04 D2 00 32, then "ABC" (C1 C2 C3); byte 6 from the prefix is "A".
+  const unchained = [0x2b, 0xd3, 0x04, 0xd2, 0x00, 0x32, 0xc1, 0xc2, 0xc3];
+  assert.equal(await markedAfterAmb(unchained, 6), 'A');
+  assert.equal(await markedAfterAmb(unchained, 6, 1), 'A');
+  // Chained AMB after an AMI: it starts at its length byte, "A" is 4 bytes on.
+  const chained = [0x2b, 0xd3, 0x04, 0xc7, 0x00, 0x64, 0x04, 0xd2, 0x00, 0x32, 0xc1, 0xc2, 0xc3];
+  assert.equal(await markedAfterAmb(chained, 4), 'A');
+});

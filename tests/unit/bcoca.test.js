@@ -14,8 +14,8 @@ import { readBsd, readBsa, wideToNarrow } from '../../src/lib/bcoca/bcoca.js';
  * @param {object} o Fields.
  * @returns {Uint8Array} BSD.
  */
-function bsd({ type, modifier, color = 0xff07, module = 0xff, height = 0xffff, mult = 1, ratio = 0xffff }) {
-  return bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(0xffff, 2), uint(0xffff, 2), uint(0, 2),
+function bsd({ type, modifier, color = 0xff07, module = 0xff, height = 0xffff, mult = 1, ratio = 0xffff, desired = 0 }) {
+  return bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(0xffff, 2), uint(0xffff, 2), uint(desired, 2),
     type, modifier, 0xff, uint(color, 2), module, uint(height, 2), mult, uint(ratio, 2));
 }
 
@@ -178,4 +178,23 @@ test('module widths are whole device pels, wide elements multiples of the narrow
   for (let i = 0; i < path.commands.length; i += 5) bars.push([path.commands[i][1], path.commands[i + 1][1]]);
   // Bars are elements 1 and 3 (2 and 6 pels), the space between them 4 pels.
   assert.deepEqual(bars.map(([a, b]) => [Math.round(a / 4.8), Math.round((b - a) / 4.8)]), [[0, 2], [6, 6]]);
+});
+
+test('a desired symbol width rounds the module down to whole pels, also for 2D symbols (T432, re-review N1)', async () => {
+  const width = async (descriptor, data, special) => {
+    const { items } = await render(barcodeObject(descriptor, 0x00, data, 0, special));
+    const b = box(items.find((i) => i.type === 'path'));
+    return Math.round(b.x1 - b.x0);
+  };
+  // Code 39 "ABC" with WE:NE 2: 64 modules; 1 pel = 6 page units at 240 dpi.
+  const code39 = (desired) => width(bsd({ type: 0x01, modifier: 0x01, ratio: 20, desired }), 'ABC');
+  assert.equal(await code39(1024), 768, '16 units = 2.67 pels → 2 pels');
+  assert.equal(await code39(1152), 1152, '18 units = 3 pels');
+  assert.equal(await code39(1151), 768, 'just below 3 pels → 2 pels');
+  // Data Matrix 12 × 12, 20 mils (5 pels = 30 units) without a desired width.
+  const special = bytes(0x80, uint(12, 2), uint(12, 2), 0x00, 0x00, 0x00, 0x00, 0x00);
+  const dm = (desired) => width(bsd({ type: 0x1c, modifier: 0x00, module: 20, desired }), 'AB12', special);
+  assert.equal(await dm(0), 360);
+  assert.equal(await dm(288), 288);
+  assert.equal(await dm(432), 432);
 });

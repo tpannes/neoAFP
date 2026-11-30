@@ -135,3 +135,17 @@ test('mixed mode: structured fields between lines do not count against the line 
   assert.equal(await kind('20410a5a0010d3eeee0000000a0a0a0a0a0a0a0a0a20420a20430a'), 'unsupported:mixedMode');
   assert.equal(await kind('20410a20420a20430a'), 'unsupported:lineData');
 });
+
+test('mixed mode that starts with a structured field; AFP with a leading NOP stays AFP (T434, re-review N3)', async () => {
+  const { sniffFile } = await import('../../src/lib/modca/classify.js');
+  const { createBufferSource: source } = await import('../../src/lib/io/byte-source.js');
+  const kind = async (hex) => (await sniffFile(source(Buffer.from(hex, 'hex'), 'probe'))).kind;
+  // NOP, then " A", " B", " C" (LF), and an EBCDIC variant (blank carriage control, NL).
+  assert.equal(await kind('5a0008d3eeee0000000a20410a20420a20430a'), 'unsupported:mixedMode');
+  assert.equal(await kind('5a0008d3eeee00000025' + '40c125' + '40c225' + '40c325'), 'unsupported:mixedMode');
+  // Fields with CR LF and blank padding between them: AFP.
+  assert.equal((await sniffFile(source(Buffer.from('5a0008d3eeee0000000d0a5a0008d3eeee0000004040405a0008d3eeee000000', 'hex'), 'p'))).isAfp, true);
+  // A document with a leading NOP opens as a document.
+  const { file } = await classify(bytes(nop('LEADING NOP'), DOC));
+  assert.equal(file.kind, 'document');
+});
