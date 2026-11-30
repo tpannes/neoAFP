@@ -1,6 +1,6 @@
 // Generated table; do not edit by hand.
 // Font Global IDs (FGID) of the AFPC Font Typeface Registry (AFPC-0016-01, July 2011):
-// 782 registered typefaces with their family and style (T428, T436); the 16 reserved
+// 784 registered typefaces with their family and style (T428, T436); the 16 reserved
 // numbers are left out.
 
 /** FGID → [family, style]. */
@@ -185,6 +185,8 @@ export const FGID_TYPEFACES = new Map([
   [213, ["Nasseem", "Upright, Medium, Normal"]],
   [214, ["Courier", "Upright, Bold, Normal"]],
   [215, ["Courier", "Inclined, Medium, Normal"]],
+  [216, ["Courier", "Inclined, Bold, Normal"]],
+  [217, ["Gothic Text", "Inclined, Medium, Normal"]],
   [219, ["APL", "Upright, Medium, Normal"]],
   [220, ["Gothic Text", "Upright, Bold, Normal"]],
   [221, ["Prestige", "Upright, Medium, Normal"]],

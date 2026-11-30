@@ -198,3 +198,21 @@ test('a desired symbol width rounds the module down to whole pels, also for 2D s
   assert.equal(await dm(288), 288);
   assert.equal(await dm(432), 432);
 });
+
+test('a desired width below one pel per module uses the module width of byte 17 (EC-0611, re-review R1)', async () => {
+  const width = async (descriptor, data, special) => {
+    const { items } = await render(barcodeObject(descriptor, 0x00, data, 0, special));
+    const b = box(items.find((i) => i.type === 'path'));
+    return Math.round(b.x1 - b.x0);
+  };
+  // Byte 17: 20 mils = 5 pels = 30 page units per module at 240 dpi.
+  const code39 = (desired) => width(bsd({ type: 0x01, modifier: 0x01, ratio: 20, module: 20, desired }), 'ABC');
+  for (const [desired, expected] of [[0, 1920], [1, 1920], [383, 1920], [384, 384], [1024, 768], [1151, 768], [1152, 1152]]) {
+    assert.equal(await code39(desired), expected, `Code 39, desired ${desired}`);
+  }
+  const special = bytes(0x80, uint(12, 2), uint(12, 2), 0x00, 0x00, 0x00, 0x00, 0x00);
+  const dm = (desired) => width(bsd({ type: 0x1c, modifier: 0x00, module: 20, desired }), 'AB12', special);
+  for (const [desired, expected] of [[0, 360], [1, 360], [71, 360], [72, 72], [288, 288], [432, 432]]) {
+    assert.equal(await dm(desired), expected, `Data Matrix, desired ${desired}`);
+  }
+});

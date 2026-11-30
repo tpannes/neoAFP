@@ -68,6 +68,8 @@ const ICONS = {
   filter: '<path d="M4 5h16l-6 8v6l-4-2v-4z"/>',
   filterReset: '<path d="M3 5h14l-5.5 7v6l-3-1.5V12z"/><path d="M16 14l5 5M21 14l-5 5"/>',
   log: '<path d="M5 4h14v16H5z"/><path d="M8 8h8M8 12h8M8 16h5"/>',
+  // A four-pointed star with a small one beside it: new in this version (What's New).
+  sparkle: '<path d="M10 3l1.6 4.9L16.5 9.5l-4.9 1.6L10 16l-1.6-4.9L3.5 9.5l4.9-1.6z"/><path d="M18 14l.8 2.2 2.2.8-2.2.8L18 20l-.8-2.2-2.2-.8 2.2-.8z"/>',
   error: '<circle cx="12" cy="12" r="9"/><path d="M9 9l6 6M15 9l-6 6"/>',
   info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v6"/><circle cx="12" cy="7.6" r=".6"/>',
   warning: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',

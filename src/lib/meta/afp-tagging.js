@@ -235,9 +235,15 @@ function controlPositions(d, types) {
     if (len < 2) break;
     if (types.includes(type)) out.push(prefixAt ?? pos);
     prefixAt = null;
+    const body = pos + 2;
     pos += len;
     chained = (type & 1) === 1;
-    if ((type & 0xfe) === 0x6a) chained = false; // UCT: code points follow
+    if ((type & 0xfe) === 0x6a) {
+      // UCT: CTLNGTH bytes of code points follow (parameter bytes 2–3), text that never starts a
+      // control sequence, as the text renderer reads it (ptoca.js; re-review R2).
+      if (len >= 6) pos += (d[body + 2] << 8) | d[body + 3];
+      chained = false;
+    }
   }
   return out;
 }

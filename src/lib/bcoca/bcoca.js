@@ -730,8 +730,9 @@ function placer(at, rotation) {
  * The module width of a symbol in page units. With a desired symbol width (BSD bytes 10–11) the
  * module width of the request is ignored: the desired width divided by the symbol's width in
  * modules, rounded **down** to whole device pels, so the widest symbol that fits is drawn (BCOCA
- * "Desired symbol width", T432); otherwise the requested module width rounded to the nearest
- * whole pel (BCOCA FAQ "Recommended Module-Width-to-Pel Algorithm", T430). At least one pel.
+ * "Desired symbol width", T432). If that is less than one pel, or without a desired width, the
+ * requested module width rounded to the nearest whole pel (BCOCA FAQ "Recommended
+ * Module-Width-to-Pel Algorithm", T430; EC-0611 standard action). At least one pel.
  * @param {BarcodeDescriptor & {deviceResolution?: number}} bsd Descriptor.
  * @param {number} requested Module width from the descriptor or the default, in page units.
  * @param {number} modules Symbol width in modules (narrow elements).
@@ -741,7 +742,11 @@ function placer(at, rotation) {
 export function moduleWidth(bsd, requested, modules, pel) {
   if (bsd.desiredWidth > 0 && modules > 0) {
     const target = bsd.desiredWidth / modules;
-    return pel ? Math.max(1, Math.floor(target / pel + 1e-9)) * pel : target;
+    if (!pel) return target;
+    const pels = Math.floor(target / pel + 1e-9);
+    // Narrower than one pel per module: exception EC-0611, whose standard action uses the module
+    // width of byte 17 (the symbol may then be wider than desired; re-review R1).
+    if (pels >= 1) return pels * pel;
   }
   return pel ? Math.max(1, Math.round(requested / pel)) * pel : requested;
 }

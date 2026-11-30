@@ -73,9 +73,11 @@ function rdwRecords(head) {
  * Checks for text lines (ASCII LF or EBCDIC NL/LF separated) that start with carriage control
  * characters, the other common form of line data.
  * @param {Uint8Array} head First bytes of the file.
+ * @param {boolean} [afterFields] The lines follow structured fields at the start of the file:
+ *   then one complete line is enough (re-review R3: a NOP and two short lines are mixed mode).
  * @returns {{lines: number, structuredFields: number}|null} Line statistics, or null.
  */
-function ccLines(head) {
+function ccLines(head, afterFields = false) {
   const lines = [];
   let start = 0;
   for (let i = 0; i < head.length && lines.length < 64; i++) {
@@ -97,7 +99,7 @@ function ccLines(head) {
   // only (T421, Line Data Reference: NOPs and other fields may appear anywhere in mixed mode).
   const fields = lines.filter((l) => l[0] === 0x5a).length;
   const text = lines.filter((l) => l[0] !== 0x5a);
-  if (lines.length < 3 || text.length < 2) return null;
+  if (afterFields ? text.length < 1 : lines.length < 3 || text.length < 2) return null;
   const withCc = text.filter((l) => ANSI_CC.has(l[0] === 0x0d ? l[1] : l[0])).length;
   if (withCc / text.length < 0.9) return null;
   return { lines: lines.length, structuredFields: fields };
@@ -110,21 +112,21 @@ const SEPARATORS = new Set([...LINE_ENDS, 0x00, 0x40]);
 /**
  * Skips the structured fields at the start of the data (and the separators between them) and
  * tells where something else begins.
- * @param {Uint8Array} head First bytes of the file.
- * @returns {number|null} Position of the first byte that is neither a structured field nor a
- *   separator, or null if the bytes read hold only structured fields.
+ * @param {Uint8Array} head Bytes read.
+ * @returns {{text: number}|{resume: number}} `text`: position of the first byte that is neither
+ *   a structured field nor a separator; `resume`: the bytes read hold only fields and separators,
+ *   go on reading at this position (it may lie past the bytes read, after a long field).
  */
 function afterLeadingFields(head) {
   let pos = 0;
   while (pos < head.length) {
     const b = head[pos];
     if (b === 0x5a) {
-      if (pos + 3 > head.length) return null;
+      if (pos + 3 > head.length) return { resume: pos };
       const len = (head[pos + 1] << 8) | head[pos + 2];
-      if (len < 8) return pos;
+      if (len < 8) return { text: pos };
       pos += 1 + len;
-      // A field that runs past the bytes read: still AFP as far as we can tell.
-      if (pos > head.length) return null;
+      if (pos > head.length) return { resume: pos };
     } else if (SEPARATORS.has(b)) {
       // A run of separators followed by another field (or the end of the bytes read) separates
       // fields; otherwise a line of text starts after its last line end, with its carriage
@@ -134,10 +136,33 @@ function afterLeadingFields(head) {
         if (LINE_ENDS.has(head[pos])) lineStart = pos + 1;
         pos++;
       }
-      if (pos < head.length && head[pos] !== 0x5a) return lineStart;
+      if (pos < head.length && head[pos] !== 0x5a) return { text: lineStart };
     } else {
-      return pos;
+      return { text: pos };
     }
+  }
+  return { resume: pos };
+}
+
+/** Reads past leading structured fields at most this many times (long NOPs, re-review R3). */
+const LEADING_READS = 64;
+
+/**
+ * Where the data after the structured fields at the start of a file begins, reading on past
+ * fields longer than one sample (a long NOP before the lines of a mixed-mode file).
+ * @param {import('../io/byte-source.js').ByteSource} source File.
+ * @param {Uint8Array} head Its first bytes.
+ * @returns {Promise<number|null>} File position of the first line, or null (only fields).
+ */
+async function textAfterLeadingFields(source, head) {
+  let base = 0;
+  let buf = head;
+  for (let reads = 0; reads < LEADING_READS && buf.length; reads++) {
+    const r = afterLeadingFields(buf);
+    if ('text' in r) return base + r.text;
+    if (r.resume === 0 || base + r.resume >= source.size) return null;
+    base += r.resume;
+    buf = await source.read(base, 4096);
   }
   return null;
 }
@@ -162,8 +187,9 @@ export async function sniffFile(source) {
     // Structured fields first, then line data (e.g. a NOP before the lines of a mixed-mode file,
     // Line Data Reference ch. 4): mixed mode, not AFP (T434). Separators between fields (CR, LF,
     // NL, blank or zero padding) keep a file AFP.
-    const rest = afterLeadingFields(head);
-    if (rest !== null && ccLines(head.subarray(rest))) return result('unsupported:mixedMode');
+    // The fields may run past the first bytes read (a long NOP): read on to the first line.
+    const rest = await textAfterLeadingFields(source, head);
+    if (rest !== null && ccLines(await source.read(rest, 4096), true)) return result('unsupported:mixedMode');
     return { isAfp: true, kind: null, skipReason: null };
   }
   // X'5A' read as EBCDIC 273 is "Ü", which Latin-1 stores as X'DC'; X'D3' becomes X'4C'.

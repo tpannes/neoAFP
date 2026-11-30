@@ -34,5 +34,10 @@ test('two-column registry lines, entries without decimal numbers and long names 
   assert.equal(fgid(230).note, 'Gothic Text (Upright, Medium, Normal)');
   assert.equal(fgid(233).note, 'Matrix Courier (Upright, Medium, Expanded)');
   assert.equal(fgid(218).note, undefined, 'reserved');
-  assert.equal(FGID_TYPEFACES.size, 782);
+  assert.equal(FGID_TYPEFACES.size, 784);
+});
+
+test('registry entries whose hex value lacks the closing quote are read (re-review R5)', () => {
+  assert.equal(fgid(216).note, 'Courier (Inclined, Bold, Normal)');
+  assert.equal(fgid(217).note, 'Gothic Text (Inclined, Medium, Normal)');
 });

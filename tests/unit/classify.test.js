@@ -149,3 +149,18 @@ test('mixed mode that starts with a structured field; AFP with a leading NOP sta
   const { file } = await classify(bytes(nop('LEADING NOP'), DOC));
   assert.equal(file.kind, 'document');
 });
+
+test('mixed mode after a long NOP or with only two lines; NOPs alone stay comments (re-review R3)', async () => {
+  const { sniffFile } = await import('../../src/lib/modca/classify.js');
+  const { createBufferSource: source } = await import('../../src/lib/io/byte-source.js');
+  const nopOf = (n) => { const d = Buffer.alloc(9 + n, 0x40); d.set([0x5a, (8 + n) >> 8, (8 + n) & 0xff, 0xd3, 0xee, 0xee, 0, 0, 0]); return d; };
+  const lines = (n) => Buffer.from(' A\n B\n C\n'.slice(0, 3 * n));
+  const sniff = async (data) => (await sniffFile(source(data, 'probe'))).kind;
+  for (const [n, l] of [[0, 3], [0, 2], [4080, 3], [4096, 3], [6000, 3], [6000, 1]]) {
+    assert.equal(await sniff(Buffer.concat([nopOf(n), Buffer.from('\n'), lines(l)])), 'unsupported:mixedMode', `NOP ${n}, ${l} lines`);
+  }
+  // Only NOPs (also long ones): AFP, classified as comments; a document after a long NOP opens.
+  assert.equal((await sniffFile(source(Buffer.concat([nopOf(6000), nopOf(5000)]), 'p'))).isAfp, true);
+  assert.equal((await classify(Buffer.concat([nopOf(6000), Buffer.from(nopOf(5000))]))).file.skipReason, 'onlyComments');
+  assert.equal((await classify(Buffer.concat([nopOf(6000), Buffer.from(DOC)]))).file.kind, 'document');
+});

@@ -142,12 +142,18 @@ export function t(key, params = {}) {
 }
 
 /**
- * Applies translations to all elements with data-i18n attributes below a root.
+ * Applies translations to all elements with data-i18n attributes below a root (data-i18n-params:
+ * placeholder values as JSON; data-i18n-attr: "attribute:key" pairs).
  * @param {ParentNode} root Element or document.
  * @returns {void}
  */
 export function applyTranslations(root) {
-  for (const el of root.querySelectorAll('[data-i18n]')) el.textContent = t(el.dataset.i18n);
+  for (const el of root.querySelectorAll('[data-i18n]')) {
+    // Placeholder values (data-i18n-params, JSON), e.g. a version number in a title.
+    let params = {};
+    try { params = el.dataset.i18nParams ? JSON.parse(el.dataset.i18nParams) : {}; } catch { params = {}; }
+    el.textContent = t(el.dataset.i18n, params);
+  }
   for (const el of root.querySelectorAll('[data-i18n-attr]')) {
     for (const pair of el.dataset.i18nAttr.split(',')) {
       const [attr, key] = pair.split(':');

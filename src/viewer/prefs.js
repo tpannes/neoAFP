@@ -23,6 +23,7 @@ export const DEFAULT_PREFS = Object.freeze({
   previewZoom: 'fit',
   thumbWidth: 120,
   thumbMode: 'pages',
+  whatsNewSeen: null, // major version whose What's New notes were closed (whats-new.js)
 });
 
 /**
@@ -31,13 +32,14 @@ export const DEFAULT_PREFS = Object.freeze({
  *   hideTestPrint: boolean, showThumbnails: boolean, showDetails: boolean, tleHiddenColumns: string[],
  *   hideIsisTags: boolean, resourceFilter: object|null, logSeverities: ('error'|'warning'|'info')[],
  *   groupStructure: boolean, previewZoom: 'fit'|'actual', thumbWidth: number,
- *   thumbMode: 'pages'|'sheets'}}
+ *   thumbMode: 'pages'|'sheets', whatsNewSeen: string|null}}
  *   Preferences, with defaults for anything missing or invalid (`resourceFilter`: the Resource
  *   Explorer's filter settings, FR-053; `logSeverities`: the message types the Log Viewer shows;
  *   `groupStructure`: like items grouped in the structure tree; `previewZoom`: the last of "Fit to
  *   screen" and "Actual size" chosen in the resource preview; `thumbWidth`, `thumbMode`: thumbnail
  *   width in CSS pixels (one of the strip's zoom steps; an older stored thumbSize is taken over) and
- *   one row per page or per sheet).
+ *   one row per page or per sheet; `whatsNewSeen`: the major version whose What's New notes the
+ *   viewer closed).
  */
 export function loadPrefs() {
   let stored = {};
@@ -65,6 +67,7 @@ export function loadPrefs() {
     thumbWidth: [64, 80, 100, 120, 145, 170, 200].includes(stored.thumbWidth) ? stored.thumbWidth
       : ({ small: 80, large: 170 })[stored.thumbSize] ?? 120,
     thumbMode: stored.thumbMode === 'sheets' ? 'sheets' : 'pages',
+    whatsNewSeen: typeof stored.whatsNewSeen === 'string' ? stored.whatsNewSeen : null,
   };
 }
 

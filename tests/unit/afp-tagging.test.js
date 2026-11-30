@@ -97,3 +97,16 @@ test('offsets after a PTOCA control count from its prefix, also in a segmented P
   const chained = [0x2b, 0xd3, 0x04, 0xc7, 0x00, 0x64, 0x04, 0xd2, 0x00, 0x32, 0xc1, 0xc2, 0xc3];
   assert.equal(await markedAfterAmb(chained, 4), 'A');
 });
+
+test('the text after a UCT is skipped, even when it looks like a control sequence (re-review R2)', async () => {
+  // UCT with CTLNGTH 6, whose six code point bytes read like an AMB; then the real AMB (at 24)
+  // and "ABC": byte 30 is "A".
+  const uct = [0x2b, 0xd3, 0x10, 0x6a, 0x01, 0x00, 0x00, 0x06, 0x00, 0x00, 0x20, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00];
+  const data = [...uct, 0x2b, 0xd3, 0x04, 0xd2, 0x00, 0x32, 0x2b, 0xd3, 0x04, 0xd2, 0x00, 0x32, 0xc1, 0xc2, 0xc3];
+  assert.equal(await markedAfterAmb(data, 6), 'A');
+  const plain = [...data];
+  plain[18] = 0x2a;
+  assert.equal(await markedAfterAmb(plain, 6), 'A');
+  // Also with the PTX segmented at the boundaries of the three parts and inside the UCT.
+  for (const split of [4, 18, 24]) assert.equal(await markedAfterAmb(data, 6, split), 'A', `split at ${split}`);
+});

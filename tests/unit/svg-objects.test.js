@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
 import { containerFormat } from '../../src/lib/objcontainer/object-container.js';
-import { svgSize, svgText, withSvgSize } from '../../src/lib/objcontainer/svg.js';
+import { svgSize, svgText, withSvgSize, withSvgFonts } from '../../src/lib/objcontainer/svg.js';
 import { bytes, field, uint, ebcdic, triplet, group, resource, resourceGroup, documentOf, environmentGroup, ID } from '../helpers/afp-builder.js';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -99,4 +99,19 @@ test('font-family values with names in quotes find the same font (T435, re-revie
     assert.deepEqual(svgFontFamilies(tag), ['Liberation Sans'], tag);
   }
   assert.deepEqual(svgFontFamilies('<style>text{font-family:"Corp Sans",sans-serif}</style>'), ['Corp Sans']);
+});
+
+test('comments, processing instructions and the DOCTYPE before the root are skipped (re-review R4)', () => {
+  const root = '<svg xmlns="http://www.w3.org/2000/svg" data-note="a>b" width="360" height="60"><text>x</text></svg>';
+  const font = [{ family: 'Liberation Sans', bytes: Uint8Array.of(1, 2, 3) }];
+  for (const pre of ['<!-- <svg> -->', '<?xml version="1.0"?><?pi <svg width="1"> ?>', '<!DOCTYPE svg [<!ENTITY e "<svg>">]>', '']) {
+    const text = pre + root;
+    assert.deepEqual(svgSize(text), { width: 5400, height: 900 }, pre);
+    const sized = withSvgSize(text, 10, 20);
+    assert.ok(sized.startsWith(pre), `prefix unchanged: ${pre}`);
+    assert.match(sized.slice(pre.length), /^<svg width="10" height="20" xmlns="[^"]+" data-note="a>b">/);
+    const withFont = withSvgFonts(text, font);
+    assert.ok(withFont.startsWith(pre), `prefix unchanged: ${pre}`);
+    assert.ok(withFont.includes('data-note="a>b" width="360" height="60"><style>@font-face{font-family:"Liberation Sans"'), pre);
+  }
 });

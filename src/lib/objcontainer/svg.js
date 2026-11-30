@@ -25,13 +25,40 @@ export async function svgText(bytes) {
 }
 
 /**
+ * The start tag of the root svg element: the first <svg …> outside comments, processing
+ * instructions, the DOCTYPE and CDATA sections (re-review R4: a comment such as `<!-- <svg> -->`
+ * before the root must not receive the size or the fonts). Attribute values may hold ">".
+ * @param {string} text SVG text.
+ * @returns {{tag: string, start: number, end: number}|null} The tag and its position, or null.
+ */
+function rootTag(text) {
+  const re = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!DOCTYPE(?:[^[>]|\[[\s\S]*?\])*>|(<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>)/gi;
+  for (let m; (m = re.exec(text));) {
+    if (m[1]) return { tag: m[1], start: m.index, end: m.index + m[1].length };
+    if (m[0] === '') re.lastIndex++;
+  }
+  return null;
+}
+
+/**
+ * Replaces the start tag of the root svg element.
+ * @param {string} text SVG text.
+ * @param {(tag: string) => string} change New tag from the old one.
+ * @returns {string} Changed text (unchanged without a root svg element).
+ */
+function replaceRootTag(text, change) {
+  const root = rootTag(text);
+  return root ? text.slice(0, root.start) + change(root.tag) + text.slice(root.end) : text;
+}
+
+/**
  * Reads the absolute width and height of the outermost svg element.
  * @param {string} text SVG text.
  * @returns {{width: number, height: number}|null} Size in page units (1/1440 inch), or null if
  *   width or height is missing, relative (%, em, ex) or not positive.
  */
 export function svgSize(text) {
-  const tag = /<svg\b[^>]*>/i.exec(text.replace(/<!--[\s\S]*?-->/g, ''))?.[0];
+  const tag = rootTag(text)?.tag;
   if (!tag) return null;
   const length = (name) => {
     const m = new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9.]+(?:e[-+]?\\d+)?)\\s*(px|in|cm|mm|pt|pc)?\\s*["']`, 'i').exec(tag);
@@ -51,7 +78,7 @@ export function svgSize(text) {
  * @returns {string} Changed text.
  */
 export function withSvgSize(text, width, height) {
-  return text.replace(/<svg\b[^>]*>/i, (tag) => {
+  return replaceRootTag(text, (tag) => {
     const bare = tag.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '');
     return bare.replace(/^<svg/i, `<svg width="${width}" height="${height}"`);
   });
@@ -105,5 +132,5 @@ function base64(bytes) {
 export function withSvgFonts(text, fonts) {
   if (!fonts.length) return text;
   const rules = fonts.map((f) => `@font-face{font-family:"${f.family.replace(/"/g, '')}";src:url(data:font/ttf;base64,${base64(f.bytes)});font-weight:${f.weight ?? 'normal'};font-style:${f.style ?? 'normal'}}`);
-  return text.replace(/<svg\b[^>]*>/i, (tag) => `${tag}<style>${rules.join('')}</style>`);
+  return replaceRootTag(text, (tag) => `${tag}<style>${rules.join('')}</style>`);
 }
