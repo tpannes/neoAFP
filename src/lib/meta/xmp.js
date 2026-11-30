@@ -11,7 +11,8 @@
  *   rdf:Description), whose fields are named "parent/field"; structures in arrays (e.g.
  *   xmpMM:History) are named "parent[n]/field".
  * - Metadata Object (MOCA Reference AFPC-0013-02, Table 4 "MO Syntax"): MOLength, HeaderLength,
- *   MOType, MOFormat, MOCompression (NONE, GZIP; EXI is not supported), MOName, MOData.
+ *   MOType, MOFormat, MOCompression (NONE, GZIP; EXI is permanently out of scope, spec
+ *   Assumptions "Never supported", T399), MOName, MOData.
  */
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
@@ -286,22 +287,27 @@ export async function inflate(d, format = 'gzip') {
  * @param {Uint8Array} d MO bytes (the object container data).
  * @returns {Promise<{name: string, type: string, format: string, compression: string, rawText: string}>}
  *   Header values and the metadata text.
- * @throws {Error} If the header is invalid or the compression is not supported.
+ * @throws {Error} If the header is invalid or the compression is not supported; when the header
+ *   could be read, the error carries it as `header` ({name, type, format, compression}).
  */
 export async function readMetadataObject(d) {
   if (d.length < 50) throw new Error('metadata object shorter than its header');
   const headerLength = (d[4] << 8) | d[5];
   if (headerLength < 46 || 4 + headerLength > d.length) throw new Error(`invalid MO header length ${headerLength}`);
   const nameLength = (d[48] << 8) | d[49];
-  const compression = utf16Field(d, 20, 20);
-  let data = d.subarray(4 + headerLength);
-  if (compression === 'GZIP') data = await inflate(data);
-  else if (compression !== 'NONE') throw new Error(`metadata compression ${compression} not supported`);
-  return {
+  const header = {
     name: utf16Field(d, 50, Math.min(nameLength, headerLength - 46), false),
     type: utf16Field(d, 6, 6),
     format: utf16Field(d, 12, 8),
-    compression,
-    rawText: decodeXmlBytes(data),
+    compression: utf16Field(d, 20, 20),
   };
+  let data = d.subarray(4 + headerLength);
+  try {
+    if (header.compression === 'GZIP') data = await inflate(data);
+    else if (header.compression !== 'NONE') throw new Error(`metadata compression ${header.compression} not supported`);
+  } catch (e) {
+    // The header stays readable, so it is shown with the message (EXI, damaged GZIP; re-review W3).
+    throw Object.assign(new Error(e.message), { header });
+  }
+  return { ...header, rawText: decodeXmlBytes(data) };
 }

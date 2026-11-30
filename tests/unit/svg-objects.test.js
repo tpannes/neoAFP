@@ -37,13 +37,13 @@ test('sizes, format detection and SVGZ', async () => {
 
 /**
  * Renders a page that includes an SVG container resource.
- * @param {string} svg SVG text.
+ * @param {string|Uint8Array} svg SVG text, or its bytes in another encoding.
  * @param {Uint8Array} [ps] X'9C' triplet on the IOB.
  * @returns {Promise<object>} The image item.
  */
 async function svgItem(svg, ps = bytes()) {
   const name = ebcdic('SVG00001', 8);
-  const container = bytes(field(ID.BOC, bytes(name, SVG_OID)), field(ID.OCD, await gzip(enc(svg))), field(ID.EOC, name));
+  const container = bytes(field(ID.BOC, bytes(name, SVG_OID)), field(ID.OCD, await gzip(typeof svg === 'string' ? enc(svg) : svg)), field(ID.EOC, name));
   // IOB at (0, 0), area 2 × 1 inch, mapping "position" (X'00') so the presentation space keeps its size.
   const iob = field('D3AFC3', bytes(ebcdic('SVG00001', 8), 0x00, 0x92, uint(0, 3), uint(0, 3), uint(0, 2), uint(0x2d00, 2), uint(0, 3), uint(0, 3), 0x01,
     triplet(0x4b, 0x00, 0x00, uint(14400, 2), uint(14400, 2)), triplet(0x4c, 0x02, uint(2880, 3), uint(1440, 3)), triplet(0x04, 0x00), ps));
@@ -130,4 +130,33 @@ test('systemLanguage conditions match no language, whatever the browser reports 
   assert.equal(out.match(/systemLanguage="zxx"/g).length, 2);
   assert.ok(!/en, de|'ja'/.test(out));
   assert.equal(withoutSystemLanguage('<svg><text>systemLanguage="en"</text></svg>'), '<svg><text>systemLanguage="en"</text></svg>', 'text content stays');
+});
+
+test('only systemLanguage attributes change, never text or other attribute values (re-review W1)', () => {
+  const keep = [
+    '<svg xmlns="http://www.w3.org/2000/svg"><text>Anzeige: systemLanguage="de"</text></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><rect class="legend systemLanguage=\'de\'" fill="blue"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg"><!-- <rect systemLanguage="de"/> --><![CDATA[ <a systemLanguage="de"/> ]]><?pi systemLanguage="de"?></svg>',
+  ];
+  for (const text of keep) assert.equal(withoutSystemLanguage(text), text);
+  assert.equal(withoutSystemLanguage('<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:rect data-x="systemLanguage=\'en\'" systemLanguage = \'de\' /></s:svg>'),
+    '<s:svg xmlns:s="http://www.w3.org/2000/svg"><s:rect data-x="systemLanguage=\'en\'" systemLanguage = "zxx" /></s:svg>');
+});
+
+test('UTF-16 with either byte order mark, and the encoding of the XML declaration (re-review W2)', async () => {
+  const { decodeSvgBytes } = await import('../../src/lib/objcontainer/svg.js');
+  const svg = '<?xml version="1.0" encoding="UTF-16"?><svg xmlns="http://www.w3.org/2000/svg" width="360" height="60"><rect width="360" height="60" fill="blue"/></svg>';
+  const le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(svg, 'utf16le')]);
+  const be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(svg, 'utf16le').swap16()]);
+  const utf8 = svg.replace('UTF-16', 'UTF-8');
+  for (const [name, data] of [['FF FE', le], ['FE FF', be], ['LE without BOM', le.subarray(2)], ['BE without BOM', be.subarray(2)]]) {
+    assert.equal(decodeSvgBytes(data), utf8, name);
+  }
+  assert.equal(decodeSvgBytes(Buffer.from('<?xml version="1.0" encoding="ISO-8859-1"?><svg><text>\xe4</text></svg>', 'latin1')),
+    '<?xml version="1.0" encoding="UTF-8"?><svg><text>ä</text></svg>');
+  for (const data of [le, be]) {
+    const { item, text } = await svgItem(new Uint8Array(data));
+    assert.deepEqual(item.svgSize, { width: 360, height: 60 });
+    assert.ok(text.startsWith('<?xml version="1.0" encoding="UTF-8"?><svg'));
+  }
 });

@@ -89,3 +89,23 @@ test('the length-coded MO name keeps a trailing "@" (T422, external review B6)',
   assert.equal((await readMetadataObject(metadataObject('<x/>', { name: 'Kontakt@' }))).name, 'Kontakt@');
   assert.equal((await readMetadataObject(metadataObject('<x/>', { name: 'Info' }))).format, 'XMP');
 });
+
+test('an EXI-compressed Metadata Object keeps its header in the details, with the message (re-review W3)', async () => {
+  const { buildBytes } = await import('../fixtures/synthetic/us2-metadata.fixture.js');
+  const { createWorkspace: ws, createBufferSource: source } = await import('../../src/lib/index.js');
+  const field = (s) => Buffer.from([...s.padEnd(10, '@')].flatMap((c) => [0, c.charCodeAt(0)]));
+  const load = async (data) => {
+    const w = ws();
+    const [f] = await w.addFiles([source(data, 'meta.afp')], 'file');
+    return { first: (await w.getXmp(f.id))[0], diagnostics: w.getDiagnostics() };
+  };
+  const original = Buffer.from(buildBytes());
+  const at = original.indexOf(field('NONE'));
+  assert.ok(at > 0);
+  const exi = Buffer.from(original);
+  field('EXI').copy(exi, at);
+  const none = await load(original);
+  const { first, diagnostics } = await load(exi);
+  assert.deepEqual([first.name, first.format, first.compression], [none.first.name, 'XMP', 'EXI']);
+  assert.ok(diagnostics.some((d) => /metadata compression EXI not supported/.test(d.params?.reason ?? '')));
+});

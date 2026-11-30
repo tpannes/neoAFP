@@ -21,7 +21,37 @@ export async function svgText(bytes) {
       return null;
     }
   }
-  return new TextDecoder('utf-8').decode(data);
+  return decodeSvgBytes(data);
+}
+
+/**
+ * Decodes SVG bytes as XML does (XML 1.0 section 4.3.3 and appendix F): a byte order mark
+ * (UTF-8, UTF-16 in either byte order), UTF-16 without one ("<?" as 00 3C 00 3F or 3C 00 3F 00),
+ * or the encoding of the XML declaration; UTF-8 otherwise (re-review W2). The text is passed on
+ * as UTF-8, so the declaration then names UTF-8.
+ * @param {Uint8Array} d Bytes.
+ * @returns {string} Text.
+ */
+export function decodeSvgBytes(d) {
+  const decode = (label, from = 0) => {
+    try {
+      return new TextDecoder(label).decode(d.subarray(from));
+    } catch {
+      return new TextDecoder('utf-8').decode(d.subarray(from));
+    }
+  };
+  let text;
+  if (d[0] === 0xfe && d[1] === 0xff) text = decode('utf-16be', 2);
+  else if (d[0] === 0xff && d[1] === 0xfe) text = decode('utf-16le', 2);
+  else if (d[0] === 0xef && d[1] === 0xbb && d[2] === 0xbf) text = decode('utf-8', 3);
+  else if (d[0] === 0x00 && d[1] === 0x3c && d[2] === 0x00 && d[3] === 0x3f) text = decode('utf-16be');
+  else if (d[0] === 0x3c && d[1] === 0x00 && d[2] === 0x3f && d[3] === 0x00) text = decode('utf-16le');
+  else {
+    const head = String.fromCharCode(...d.subarray(0, 200));
+    const label = /^\s*<\?xml\b[^>]*?\sencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']/.exec(head)?.[1] ?? 'utf-8';
+    text = decode(/^utf-?16/i.test(label) ? 'utf-8' : label);
+  }
+  return text.replace(/^(\s*<\?xml\b[^>]*?\sencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"');
 }
 
 /**
@@ -147,11 +177,18 @@ export function withSvgFonts(text, fonts) {
  * Makes every systemLanguage test fail, as if no system language were known: the AFPC SVG
  * Subset ("Conditional Processing") asks the renderer to report no system language, so that a
  * <switch> shows the same branch everywhere, whatever language the browser has (re-review V3).
- * The language of the neoAFP interface plays no part in drawing a document.
+ * The language of the neoAFP interface plays no part in drawing a document. Only systemLanguage
+ * attributes of elements change: text, comments, CDATA and other attribute values stay as they
+ * are, even when they hold the same characters (re-review W1).
  * @param {string} text SVG text.
  * @returns {string} Text whose systemLanguage attributes name no language ("zxx": no linguistic
  *   content, which no browser reports as its language).
  */
 export function withoutSystemLanguage(text) {
-  return text.replace(/(\ssystemLanguage\s*=\s*)("[^"]*"|'[^']*')/g, '$1"zxx"');
+  const markup = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!DOCTYPE(?:[^[>]|\[[\s\S]*?\])*>|<[A-Za-z_][\w.:-]*(?:\s+[\w.:-]+\s*=\s*(?:"[^"]*"|'[^']*'))*\s*\/?>/g;
+  return text.replace(markup, (m) => {
+    if (!/^<[A-Za-z_]/.test(m)) return m;
+    // Attribute by attribute, so that a value is never read as an attribute name.
+    return m.replace(/(\s+)([\w.:-]+)(\s*=\s*)("[^"]*"|'[^']*')/g, (a, space, name, eq) => (name === 'systemLanguage' ? `${space}${name}${eq}"zxx"` : a));
+  });
 }

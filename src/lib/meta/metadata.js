@@ -184,7 +184,9 @@ async function containerXmp(file, c, report) {
       }
     } catch (e) {
       fail(`metadata object: ${e.message}`);
-      entry = { ...owner, name: c.name, source: 'metadataObject', format: null, compression: null, rawText: '', properties: [] };
+      // A readable header (e.g. EXI compression, which is not decoded) still names the object.
+      const h = e.header;
+      entry = { ...owner, name: h?.name || c.name, source: 'metadataObject', format: h?.format ?? null, compression: h?.compression ?? null, rawText: '', properties: [] };
     }
   } else if (!c.encryption && (IMAGE_FORMATS.has(c.format) || c.format === 'pdf')) {
     const text = await embeddedXmp((await readContainer(file, c.row)).bytes, c.format);
