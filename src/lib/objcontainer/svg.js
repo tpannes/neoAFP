@@ -27,14 +27,16 @@ export async function svgText(bytes) {
 /**
  * The start tag of the root svg element: the first <svg …> outside comments, processing
  * instructions, the DOCTYPE and CDATA sections (re-review R4: a comment such as `<!-- <svg> -->`
- * before the root must not receive the size or the fonts). Attribute values may hold ">".
+ * before the root must not receive the size or the fonts). Attribute values may hold ">". The
+ * root may carry a namespace prefix (`<s:svg xmlns:s="http://www.w3.org/2000/svg">`, V2).
  * @param {string} text SVG text.
- * @returns {{tag: string, start: number, end: number}|null} The tag and its position, or null.
+ * @returns {{tag: string, prefix: string, start: number, end: number}|null} The tag, its
+ *   namespace prefix ('' without one) and its position, or null.
  */
 function rootTag(text) {
-  const re = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!DOCTYPE(?:[^[>]|\[[\s\S]*?\])*>|(<svg\b(?:[^>"']|"[^"]*"|'[^']*')*>)/gi;
+  const re = /<!--[\s\S]*?(?:-->|$)|<\?[\s\S]*?(?:\?>|$)|<!\[CDATA\[[\s\S]*?(?:\]\]>|$)|<!DOCTYPE(?:[^[>]|\[[\s\S]*?\])*>|(<(?:([A-Za-z_][\w.-]*):)?svg\b(?:[^>"']|"[^"]*"|'[^']*')*>)/gi;
   for (let m; (m = re.exec(text));) {
-    if (m[1]) return { tag: m[1], start: m.index, end: m.index + m[1].length };
+    if (m[1]) return { tag: m[1], prefix: m[2] ?? '', start: m.index, end: m.index + m[1].length };
     if (m[0] === '') re.lastIndex++;
   }
   return null;
@@ -43,12 +45,13 @@ function rootTag(text) {
 /**
  * Replaces the start tag of the root svg element.
  * @param {string} text SVG text.
- * @param {(tag: string) => string} change New tag from the old one.
+ * @param {(tag: string, prefix: string) => string} change New tag from the old one and its
+ *   namespace prefix.
  * @returns {string} Changed text (unchanged without a root svg element).
  */
 function replaceRootTag(text, change) {
   const root = rootTag(text);
-  return root ? text.slice(0, root.start) + change(root.tag) + text.slice(root.end) : text;
+  return root ? text.slice(0, root.start) + change(root.tag, root.prefix) + text.slice(root.end) : text;
 }
 
 /**
@@ -80,7 +83,7 @@ export function svgSize(text) {
 export function withSvgSize(text, width, height) {
   return replaceRootTag(text, (tag) => {
     const bare = tag.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '');
-    return bare.replace(/^<svg/i, `<svg width="${width}" height="${height}"`);
+    return bare.replace(/^<([\w.-]+:)?svg/i, (start) => `${start} width="${width}" height="${height}"`);
   });
 }
 
@@ -132,5 +135,23 @@ function base64(bytes) {
 export function withSvgFonts(text, fonts) {
   if (!fonts.length) return text;
   const rules = fonts.map((f) => `@font-face{font-family:"${f.family.replace(/"/g, '')}";src:url(data:font/ttf;base64,${base64(f.bytes)});font-weight:${f.weight ?? 'normal'};font-style:${f.style ?? 'normal'}}`);
-  return replaceRootTag(text, (tag) => `${tag}<style>${rules.join('')}</style>`);
+  // A style element in the namespace of the root: with a prefixed root, an unprefixed <style>
+  // would not be an SVG element (re-review V2).
+  return replaceRootTag(text, (tag, prefix) => {
+    const style = prefix ? `${prefix}:style` : 'style';
+    return `${tag}<${style}>${rules.join('')}</${style}>`;
+  });
+}
+
+/**
+ * Makes every systemLanguage test fail, as if no system language were known: the AFPC SVG
+ * Subset ("Conditional Processing") asks the renderer to report no system language, so that a
+ * <switch> shows the same branch everywhere, whatever language the browser has (re-review V3).
+ * The language of the neoAFP interface plays no part in drawing a document.
+ * @param {string} text SVG text.
+ * @returns {string} Text whose systemLanguage attributes name no language ("zxx": no linguistic
+ *   content, which no browser reports as its language).
+ */
+export function withoutSystemLanguage(text) {
+  return text.replace(/(\ssystemLanguage\s*=\s*)("[^"]*"|'[^']*')/g, '$1"zxx"');
 }

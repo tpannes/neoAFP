@@ -626,8 +626,9 @@ function turnItems(items, angle, dx, dy) {
  * @returns {Promise<object[]>} Render items.
  */
 async function renderQrImages(r, file, env, sym, bsd, bsa, resources, at, rotation, report) {
-  const X = (bsd.moduleMils ?? 12) * 1.44;
-  const lr = { x: sym.cols * X, y: sym.rows * X };
+  // LRqr is the bottom-right corner of the symbol as drawn (module width in pels, desired width).
+  const X = matrixModule(sym, bsd);
+  const lr = { x: sym.cols * X, y: rowTops(sym, bsd, X)[sym.rows] };
   const measure = ({ base, upub }, v, axis) => (base === 0x64 ? (v / (upub || 1) / 100) * lr[axis] : v * toPageUnits(base, upub));
   const items = [];
   for (const block of sym.images) {
@@ -872,6 +873,20 @@ function rowTops(sym, bsd, X) {
 }
 
 /**
+ * The module width of a matrix symbol as drawn: requested or default, rounded to device pels or
+ * taken from the desired symbol width (moduleWidth). Also the base of the image positions of a
+ * QR Code with Image (re-review V1).
+ * @param {{cols: number}} sym Symbol.
+ * @param {BarcodeDescriptor & {deviceResolution?: number}} bsd Descriptor.
+ * @returns {number} Module width in page units.
+ */
+function matrixModule(sym, bsd) {
+  const mils = (bsd.moduleMils ?? ({ 0x1c: 21, 0x1e: 14, 0x26: 14, 0x24: 10 }[bsd.type] ?? 12)) * 1.44;
+  const pel = bsd.deviceResolution ? 1440 / bsd.deviceResolution : null;
+  return moduleWidth(bsd, mils, sym.cols, pel);
+}
+
+/**
  * Lays out a 2D matrix symbol (and the stacked GS1 DataBar): one rectangle per run of dark
  * modules in a row, origin at the top-left corner of the symbol; the quiet zone stays light.
  * Module width defaults per Table 13 (Data Matrix 21 mils, QR Code 12 mils, PDF417 and Aztec
@@ -886,9 +901,7 @@ function rowTops(sym, bsd, X) {
  * @returns {object[]} Items.
  */
 export function layoutMatrix(sym, bsd, bsa, place, src, rotation = 0) {
-  const mils = (bsd.moduleMils ?? ({ 0x1c: 21, 0x1e: 14, 0x26: 14, 0x24: 10 }[bsd.type] ?? 12)) * 1.44;
-  const pel = bsd.deviceResolution ? 1440 / bsd.deviceResolution : null;
-  const X = moduleWidth(bsd, mils, sym.cols, pel);
+  const X = matrixModule(sym, bsd);
   const tops = rowTops(sym, bsd, X);
   const ox = bsa.x * bsd.unit;
   const oy = bsa.y * bsd.unit;

@@ -17,7 +17,7 @@ import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
 import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT, OID_SVG, OID_TIFF_SUBSET, OID_DIB_WINDOWS, OID_DIB_OS2, OID_PCX } from './object-types.js';
 import { isDib, isPcx, readDib, readPcx, rasterHeader } from './raster-formats.js';
-import { svgText, svgSize, svgFontFamilies, withSvgFonts } from './svg.js';
+import { svgText, svgSize, svgFontFamilies, withSvgFonts, withoutSystemLanguage } from './svg.js';
 import { readFontNames } from '../foca/opentype.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
@@ -51,7 +51,7 @@ export function containerFormat(d, oid = null) {
   // Without their OID only by an unmistakable start: "BM" for a DIB with file header, PCX header.
   if (d[0] === 0x42 && d[1] === 0x4d && isDib(d)) return 'dib';
   if (isPcx(d)) return 'pcx';
-  if (/^(\ufeff|\xef\xbb\xbf)?\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg|<svg[\s>])/i.test(String.fromCharCode(...d.subarray(0, 256)))) return 'svg';
+  if (/^(\ufeff|\xef\xbb\xbf)?\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE svg|<([\w.-]+:)?svg[\s>])/i.test(String.fromCharCode(...d.subarray(0, 256)))) return 'svg';
   return 'other';
 }
 
@@ -394,7 +394,7 @@ export async function containerPixels(file, row, page = 1, fontBytes = null) {
     return { width: t.width, height: t.height, bilevel: t.bilevel, rgba: t.rgba, tiles: t.tiles, orientation: t.orientation };
   }
   if (c.format === 'svg') {
-    let text = (await svgText(c.bytes)) ?? '';
+    let text = withoutSystemLanguage((await svgText(c.bytes)) ?? '');
     if (fontBytes) text = withSvgFonts(text, await svgFonts(file, row, text, fontBytes));
     return { encodedBytes: new TextEncoder().encode(text), mimeType: 'image/svg+xml' };
   }

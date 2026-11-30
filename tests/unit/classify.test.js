@@ -164,3 +164,19 @@ test('mixed mode after a long NOP or with only two lines; NOPs alone stay commen
   assert.equal((await classify(Buffer.concat([nopOf(6000), Buffer.from(nopOf(5000))]))).file.skipReason, 'onlyComments');
   assert.equal((await classify(Buffer.concat([nopOf(6000), Buffer.from(DOC)]))).file.kind, 'document');
 });
+
+test('mixed mode whose carriage control falls on a read boundary, or after many long NOPs (re-review V4)', async () => {
+  const { sniffFile } = await import('../../src/lib/modca/classify.js');
+  const { createBufferSource: source } = await import('../../src/lib/io/byte-source.js');
+  const nopOf = (n) => { const d = Buffer.alloc(9 + n, 0x40); d.set([0x5a, (8 + n) >> 8, (8 + n) & 0xff, 0xd3, 0xee, 0xee, 0, 0, 0]); return d; };
+  const sniff = async (data) => (await sniffFile(source(data, 'probe'))).kind;
+  // EBCDIC: NL, then " HELLO" twice; with 4,085 NOP bytes the blank control is the last byte read.
+  const hello = Buffer.from('2540c8c5d3d3d62540c8c5d3d3d625', 'hex');
+  for (const n of [4083, 4084, 4085, 4086, 4087]) assert.equal(await sniff(Buffer.concat([nopOf(n), hello])), 'unsupported:mixedMode', `NOP ${n}`);
+  const abc = Buffer.from('\n A\n B\n C\n');
+  for (const count of [63, 64, 65, 200]) {
+    assert.equal(await sniff(Buffer.concat([...Array(count).fill(nopOf(4096)), abc])), 'unsupported:mixedMode', `${count} NOPs`);
+  }
+  // Many NOPs alone stay AFP (comments).
+  assert.equal((await sniffFile(source(Buffer.concat(Array(100).fill(nopOf(4096))), 'p'))).isAfp, true);
+});

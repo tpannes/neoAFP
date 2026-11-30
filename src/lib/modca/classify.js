@@ -113,38 +113,49 @@ const SEPARATORS = new Set([...LINE_ENDS, 0x00, 0x40]);
  * Skips the structured fields at the start of the data (and the separators between them) and
  * tells where something else begins.
  * @param {Uint8Array} head Bytes read.
- * @returns {{text: number}|{resume: number}} `text`: position of the first byte that is neither
- *   a structured field nor a separator; `resume`: the bytes read hold only fields and separators,
- *   go on reading at this position (it may lie past the bytes read, after a long field).
+ * @returns {{text: number}|{resume: number, onlyNops: boolean}} `text`: position of the first
+ *   byte that is neither a structured field nor a separator; `resume`: the bytes read hold only
+ *   fields and separators, go on reading at this position (it may lie past the bytes read, after
+ *   a long field); `onlyNops`: all fields seen were No Operation fields.
  */
 function afterLeadingFields(head) {
   let pos = 0;
+  let onlyNops = true;
   while (pos < head.length) {
     const b = head[pos];
     if (b === 0x5a) {
-      if (pos + 3 > head.length) return { resume: pos };
+      if (pos + 6 > head.length) return { resume: pos, onlyNops };
       const len = (head[pos + 1] << 8) | head[pos + 2];
       if (len < 8) return { text: pos };
+      if (((head[pos + 3] << 16) | (head[pos + 4] << 8) | head[pos + 5]) !== NOP) onlyNops = false;
       pos += 1 + len;
-      if (pos > head.length) return { resume: pos };
+      if (pos > head.length) return { resume: pos, onlyNops };
     } else if (SEPARATORS.has(b)) {
       // A run of separators followed by another field (or the end of the bytes read) separates
       // fields; otherwise a line of text starts after its last line end, with its carriage
       // control (a blank is the control "single space").
+      const run = pos;
       let lineStart = pos;
       while (pos < head.length && SEPARATORS.has(head[pos])) {
         if (LINE_ENDS.has(head[pos])) lineStart = pos + 1;
         pos++;
       }
+      // Separators up to the end of the bytes read: read on from their start, so that a carriage
+      // control among them is not lost (re-review V4).
+      if (pos >= head.length && run > 0) return { resume: run, onlyNops };
       if (pos < head.length && head[pos] !== 0x5a) return { text: lineStart };
     } else {
       return { text: pos };
     }
   }
-  return { resume: pos };
+  return { resume: pos, onlyNops };
 }
 
-/** Reads past leading structured fields at most this many times (long NOPs, re-review R3). */
+/**
+ * Reads past leading structured fields at most this many times, not counting reads past NOPs only
+ * (a mixed-mode file may start with any number of NOPs, re-review V4; an AFP file soon shows a
+ * Begin field and is not read further).
+ */
 const LEADING_READS = 64;
 
 /**
@@ -157,9 +168,10 @@ const LEADING_READS = 64;
 async function textAfterLeadingFields(source, head) {
   let base = 0;
   let buf = head;
-  for (let reads = 0; reads < LEADING_READS && buf.length; reads++) {
+  for (let reads = 0; reads < LEADING_READS && buf.length;) {
     const r = afterLeadingFields(buf);
     if ('text' in r) return base + r.text;
+    if (!r.onlyNops) reads++;
     if (r.resume === 0 || base + r.resume >= source.size) return null;
     base += r.resume;
     buf = await source.read(base, 4096);

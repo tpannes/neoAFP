@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createWorkspace, createBufferSource } from '../../src/lib/index.js';
 import { containerFormat } from '../../src/lib/objcontainer/object-container.js';
-import { svgSize, svgText, withSvgSize, withSvgFonts } from '../../src/lib/objcontainer/svg.js';
+import { svgSize, svgText, withSvgSize, withSvgFonts, withoutSystemLanguage } from '../../src/lib/objcontainer/svg.js';
 import { bytes, field, uint, ebcdic, triplet, group, resource, resourceGroup, documentOf, environmentGroup, ID } from '../helpers/afp-builder.js';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -114,4 +114,20 @@ test('comments, processing instructions and the DOCTYPE before the root are skip
     assert.ok(withFont.startsWith(pre), `prefix unchanged: ${pre}`);
     assert.ok(withFont.includes('data-note="a>b" width="360" height="60"><style>@font-face{font-family:"Liberation Sans"'), pre);
   }
+});
+
+test('a root with a namespace prefix gets the size and the fonts, in its namespace (re-review V2)', () => {
+  const text = '<s:svg xmlns:s="http://www.w3.org/2000/svg" width="360" height="60"><s:text font-family="Liberation Sans">AFP</s:text></s:svg>';
+  assert.deepEqual(svgSize(text), { width: 5400, height: 900 });
+  assert.match(withSvgSize(text, 10, 20), /^<s:svg width="10" height="20" xmlns:s="[^"]+">/);
+  const withFont = withSvgFonts(text, [{ family: 'Liberation Sans', bytes: Uint8Array.of(1) }]);
+  assert.match(withFont, /^<s:svg [^>]+><s:style>@font-face\{font-family:"Liberation Sans";[^<]+<\/s:style><s:text/);
+});
+
+test('systemLanguage conditions match no language, whatever the browser reports (re-review V3)', () => {
+  const text = `<svg xmlns="http://www.w3.org/2000/svg"><switch><rect systemLanguage="en, de, fr" fill="red"/><rect systemLanguage='ja' fill="blue"/><rect fill="lime"/></switch></svg>`;
+  const out = withoutSystemLanguage(text);
+  assert.equal(out.match(/systemLanguage="zxx"/g).length, 2);
+  assert.ok(!/en, de|'ja'/.test(out));
+  assert.equal(withoutSystemLanguage('<svg><text>systemLanguage="en"</text></svg>'), '<svg><text>systemLanguage="en"</text></svg>', 'text content stays');
 });

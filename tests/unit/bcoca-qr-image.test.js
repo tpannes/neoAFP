@@ -25,10 +25,11 @@ function imageBlock({ id = 1, offBase = 0x64, upub = 1, x = 40, y = 40, turn = 0
  * @param {Uint8Array[]} blocks Image Information Blocks.
  * @param {number} [qrFlags] Byte 14 (presentation order, only images).
  * @param {boolean} [mapped] Whether the MDR maps local ID 1.
+ * @param {number} [desired] Desired symbol width (BSD bytes 10–11), in 1/1440 inch.
  * @returns {Uint8Array} AFP bytes.
  */
-function qrWithImage(blocks, qrFlags = 0, mapped = true) {
-  const bsd = bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(0xffff, 2), uint(0xffff, 2), uint(0, 2),
+function qrWithImage(blocks, qrFlags = 0, mapped = true, desired = 0) {
+  const bsd = bytes(0x00, 0x00, uint(14400, 2), uint(14400, 2), uint(0xffff, 2), uint(0xffff, 2), uint(desired, 2),
     0x20, 0x12, 0xff, uint(0xff07, 2), 0xff, uint(0xffff, 2), 1, uint(0xffff, 2));
   const groupTriplets = bytes(triplet(0x02, 0xbe, 0x00, uint(1, 2)), triplet(0x02, 0xce, 0x00, ebcdic('LOGO1', 8)));
   const mdr = field('D3ABC3', bytes(uint(2 + groupTriplets.length, 2), groupTriplets));
@@ -51,8 +52,18 @@ async function render(afp) {
   return { items: model.items, diagnostics: ws.getDiagnostics() };
 }
 
-/** QR Code version 1 (21 modules) at the default 12 mils: LRqr in page units. */
-const LR = 21 * 12 * 1.44;
+/** QR Code version 1 (21 modules) at the default 12 mils, 3 pels at 240 pels/inch: LRqr. */
+const LR = 21 * 18;
+
+/**
+ * The extent of the drawn symbol (its path).
+ * @param {object[]} items Render items.
+ * @returns {{x0: number, y0: number, x1: number, y1: number}} Box in page units.
+ */
+function symbolBox(items) {
+  const pts = items.find((i) => i.type === 'path').commands.filter((c) => c.length >= 3).map((c) => [c[1], c[2]]);
+  return { x0: Math.min(...pts.map((p) => p[0])), y0: Math.min(...pts.map((p) => p[1])), x1: Math.max(...pts.map((p) => p[0])), y1: Math.max(...pts.map((p) => p[1])) };
+}
 
 test('the image fills 20 % of the symbol at 40 %/40 % (scale to fill), after the symbol', async () => {
   const { items } = await render(qrWithImage([imageBlock({})]));
@@ -81,4 +92,17 @@ test('only images, and an unmapped local ID is reported', async () => {
   const { items: unmapped, diagnostics } = await render(qrWithImage([imageBlock({})], 0, false));
   assert.deepEqual(unmapped.map((i) => i.type), ['path', 'placeholder']);
   assert.ok(diagnostics.some((d) => /local ID 1 is not mapped/.test(d.params?.reason ?? '')));
+});
+
+test('image positions refer to the symbol as drawn: pels and the desired width (re-review V1)', async () => {
+  for (const desired of [0, 126, 756, 1000]) {
+    const { items } = await render(qrWithImage([imageBlock({})], 0, true, desired));
+    const box = symbolBox(items);
+    const size = box.x1 - box.x0;
+    const { rect } = items[1];
+    for (const [got, want] of [[rect.x, 0.4 * size], [rect.y, 0.4 * (box.y1 - box.y0)], [rect.width, 0.2 * size], [rect.height, 0.2 * size]]) {
+      assert.ok(Math.abs(got - want) < 1e-6, `desired ${desired}: ${got} ≈ ${want}`);
+    }
+    assert.ok(Math.abs(rect.x + rect.width / 2 - (box.x0 + box.x1) / 2) < 1e-6, `desired ${desired}: centered`);
+  }
 });
