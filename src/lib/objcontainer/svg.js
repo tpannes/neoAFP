@@ -47,11 +47,40 @@ export function decodeSvgBytes(d) {
   else if (d[0] === 0x00 && d[1] === 0x3c && d[2] === 0x00 && d[3] === 0x3f) text = decode('utf-16be');
   else if (d[0] === 0x3c && d[1] === 0x00 && d[2] === 0x3f && d[3] === 0x00) text = decode('utf-16le');
   else {
-    const head = String.fromCharCode(...d.subarray(0, 200));
+    // The whole XML declaration, however much white space it holds (M2): up to its "?>".
+    const head = new TextDecoder('latin1').decode(d.subarray(0, xmlDeclarationEnd(d)));
     const label = /^\s*<\?xml\b[^>]*?\sencoding\s*=\s*["']([A-Za-z0-9._:-]+)["']/.exec(head)?.[1] ?? 'utf-8';
     text = decode(/^utf-?16/i.test(label) ? 'utf-8' : label);
   }
   return text.replace(/^(\s*<\?xml\b[^>]*?\sencoding\s*=\s*)(["'])[^"']*\2/, '$1"UTF-8"');
+}
+
+/**
+ * End of the XML declaration at the start of single-byte or UTF-8 data.
+ * @param {Uint8Array} d Bytes.
+ * @returns {number} Offset after its "?>", or 0 without a declaration.
+ */
+function xmlDeclarationEnd(d) {
+  let i = 0;
+  while (i < d.length && (d[i] === 0x20 || d[i] === 0x09 || d[i] === 0x0a || d[i] === 0x0d)) i++;
+  if (!(d[i] === 0x3c && d[i + 1] === 0x3f && d[i + 2] === 0x78 && d[i + 3] === 0x6d && d[i + 4] === 0x6c)) return 0;
+  for (let j = i + 5; j + 1 < d.length; j++) if (d[j] === 0x3f && d[j + 1] === 0x3e) return j + 2;
+  return 0;
+}
+
+/**
+ * The attributes of a start tag, one after the other, so that a value is never read as an
+ * attribute (M1: class="legend width='12'" holds no width).
+ * @param {string} tag Start tag.
+ * @returns {{name: string, value: string, start: number, end: number}[]} Attributes with the
+ *   position of each (from its leading white space to its closing quote) in the tag.
+ */
+function attributes(tag) {
+  const out = [];
+  const re = /(\s+)([^\s=/>]+)\s*=\s*("[^"]*"|'[^']*')/y;
+  re.lastIndex = /^<[^\s/>]+/.exec(tag)?.[0].length ?? 0;
+  for (let m; (m = re.exec(tag));) out.push({ name: m[2], value: m[3].slice(1, -1), start: m.index, end: re.lastIndex });
+  return out;
 }
 
 /**
@@ -93,8 +122,10 @@ function replaceRootTag(text, change) {
 export function svgSize(text) {
   const tag = rootTag(text)?.tag;
   if (!tag) return null;
+  const attrs = attributes(tag);
   const length = (name) => {
-    const m = new RegExp(`\\s${name}\\s*=\\s*["']\\s*([0-9.]+(?:e[-+]?\\d+)?)\\s*(px|in|cm|mm|pt|pc)?\\s*["']`, 'i').exec(tag);
+    const value = attrs.find((a) => a.name === name)?.value;
+    const m = value === undefined ? null : /^\s*([0-9.]+(?:e[-+]?\d+)?)\s*(px|in|cm|mm|pt|pc)?\s*$/i.exec(value);
     return m ? Math.round(Number(m[1]) * INCHES[(m[2] ?? '').toLowerCase()] * 1440 * 1000) / 1000 : null;
   };
   const width = length('width');
@@ -112,7 +143,9 @@ export function svgSize(text) {
  */
 export function withSvgSize(text, width, height) {
   return replaceRootTag(text, (tag) => {
-    const bare = tag.replace(/\s(width|height)\s*=\s*("[^"]*"|'[^']*')/gi, '');
+    // Only the width and height attributes go, not text inside other values (M1).
+    let bare = tag;
+    for (const a of attributes(tag).reverse()) if (a.name === 'width' || a.name === 'height') bare = bare.slice(0, a.start) + bare.slice(a.end);
     return bare.replace(/^<([\w.-]+:)?svg/i, (start) => `${start} width="${width}" height="${height}"`);
   });
 }

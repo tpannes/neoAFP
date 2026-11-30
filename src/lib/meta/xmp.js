@@ -303,7 +303,14 @@ export async function readMetadataObject(d) {
   };
   let data = d.subarray(4 + headerLength);
   try {
-    if (header.compression === 'GZIP') data = await inflate(data);
+    if (header.compression === 'GZIP') {
+      // The platform may give no message for damaged data (M4): the reason is named here.
+      try {
+        data = await inflate(data);
+      } catch (e) {
+        throw new Error(`GZIP decompression failed${e?.message ? `: ${e.message}` : ''}`);
+      }
+    }
     else if (header.compression !== 'NONE') throw new Error(`metadata compression ${header.compression} not supported`);
   } catch (e) {
     // The header stays readable, so it is shown with the message (EXI, damaged GZIP; re-review W3).

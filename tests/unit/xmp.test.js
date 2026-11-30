@@ -109,3 +109,49 @@ test('an EXI-compressed Metadata Object keeps its header in the details, with th
   assert.deepEqual([first.name, first.format, first.compression], [none.first.name, 'XMP', 'EXI']);
   assert.ok(diagnostics.some((d) => /metadata compression EXI not supported/.test(d.params?.reason ?? '')));
 });
+
+test('an empty MO name stays empty when the data cannot be read (M3)', async () => {
+  const { buildBytes } = await import('../fixtures/synthetic/us2-metadata.fixture.js');
+  const { createWorkspace: ws, createBufferSource: source } = await import('../../src/lib/index.js');
+  const utf16 = (s) => Buffer.from([...s].flatMap((c) => [0, c.charCodeAt(0)]));
+  const field = (s) => utf16(s.padEnd(10, '@'));
+  const load = async (data) => {
+    const w = ws();
+    const [f] = await w.addFiles([source(data, 'meta.afp')], 'file');
+    return { xmp: await w.getXmp(f.id), diagnostics: w.getDiagnostics() };
+  };
+  const original = Buffer.from(buildBytes());
+  // MONameLength 0 for both Metadata Objects (the name bytes stay inside the header).
+  const unnamed = Buffer.from(original);
+  for (const name of ['Document info', 'Page info']) {
+    const at = unnamed.indexOf(utf16(name));
+    assert.ok(at > 0);
+    unnamed.writeUInt16BE(0, at - 2);
+  }
+  const none = await load(unnamed);
+  assert.deepEqual(none.xmp.filter((x) => x.source === 'metadataObject').map((x) => x.name), ['', '']);
+  // Document MO labelled EXI, page MO with damaged GZIP data (no gzip magic).
+  const broken = Buffer.from(unnamed);
+  field('EXI').copy(broken, broken.indexOf(field('NONE')));
+  const gz = broken.indexOf(Buffer.from([0x1f, 0x8b]), broken.indexOf(utf16('Page info')));
+  broken.write('bad', gz, 'latin1');
+  const { xmp, diagnostics } = await load(broken);
+  const mos = xmp.filter((x) => x.source === 'metadataObject');
+  assert.deepEqual(mos.map((x) => [x.name, x.compression]), [['', 'EXI'], ['', 'GZIP']]);
+  assert.ok(diagnostics.some((d) => /GZIP decompression failed/.test(d.params?.reason ?? '')));
+  // A name that is set stays.
+  const named = await load(original);
+  assert.deepEqual(named.xmp.filter((x) => x.source === 'metadataObject').map((x) => x.name), ['Document info', 'Page info']);
+});
+
+test('damaged GZIP data gives a message that names the decompression (M4)', async () => {
+  const full = new Uint8Array(gzipSync(Buffer.from('<x/>')));
+  assert.equal((await readMetadataObject(metadataObject(null, { compression: 'GZIP', data: full }))).rawText, '<x/>');
+  for (const data of [full.subarray(0, 8), new Uint8Array(Buffer.from('bad', 'latin1'))]) {
+    await assert.rejects(readMetadataObject(metadataObject(null, { name: 'Info', compression: 'GZIP', data })), (e) => {
+      assert.match(e.message, /^GZIP decompression failed/);
+      assert.deepEqual([e.header.name, e.header.format, e.header.compression], ['Info', 'XMP', 'GZIP']);
+      return true;
+    });
+  }
+});

@@ -160,3 +160,21 @@ test('UTF-16 with either byte order mark, and the encoding of the XML declaratio
     assert.ok(text.startsWith('<?xml version="1.0" encoding="UTF-8"?><svg'));
   }
 });
+
+test('text inside other attribute values is no width or height (M1)', async () => {
+  const text = `<svg class="legend width='12'" xmlns="http://www.w3.org/2000/svg" width="360" height="60"/>`;
+  assert.deepEqual(svgSize(text), svgSize('<svg xmlns="http://www.w3.org/2000/svg" width="360" height="60"/>'));
+  assert.deepEqual(svgSize(text), { width: 5400, height: 900 });
+  assert.equal(withSvgSize(text, 10, 20), `<svg width="10" height="20" class="legend width='12'" xmlns="http://www.w3.org/2000/svg"/>`);
+  // Without an absolute size, a class value does not give one either.
+  assert.equal(svgSize(`<svg class="a width='12' height='5'"/>`), null);
+});
+
+test('the encoding of an XML declaration with much white space (M2)', async () => {
+  const { decodeSvgBytes } = await import('../../src/lib/objcontainer/svg.js');
+  for (const n of [1, 190, 220, 5000]) {
+    const data = Buffer.from(`<?xml version="1.0"${' '.repeat(n)}encoding="ISO-8859-1"?><svg><text>Prüfung für Köln</text></svg>`, 'latin1');
+    assert.match(decodeSvgBytes(data), /<text>Prüfung für Köln<\/text>/, `${n} spaces`);
+    assert.equal((await svgText(await gzip(data))).match(/<text>(.*)<\/text>/)[1], 'Prüfung für Köln', `${n} spaces, gzip`);
+  }
+});
