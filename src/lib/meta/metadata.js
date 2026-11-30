@@ -184,7 +184,7 @@ async function containerXmp(file, c, report) {
       }
     } catch (e) {
       fail(`metadata object: ${e.message}`);
-      // A readable header (e.g. EXI compression, which is not decoded) still names the object;
+      // A readable header (e.g. schema-informed EXI or damaged data) still names the object;
       // its name may be empty (MONameLength 0), which stays empty (M3). Only without a readable
       // header does the container name stand in.
       const h = e.header;

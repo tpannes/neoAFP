@@ -90,7 +90,7 @@ test('the length-coded MO name keeps a trailing "@" (T422, external review B6)',
   assert.equal((await readMetadataObject(metadataObject('<x/>', { name: 'Info' }))).format, 'XMP');
 });
 
-test('an EXI-compressed Metadata Object keeps its header in the details, with the message (re-review W3)', async () => {
+test('a Metadata Object with damaged EXI data keeps its header in the details, with the message (re-review W3, T454)', async () => {
   const { buildBytes } = await import('../fixtures/synthetic/us2-metadata.fixture.js');
   const { createWorkspace: ws, createBufferSource: source } = await import('../../src/lib/index.js');
   const field = (s) => Buffer.from([...s.padEnd(10, '@')].flatMap((c) => [0, c.charCodeAt(0)]));
@@ -107,7 +107,8 @@ test('an EXI-compressed Metadata Object keeps its header in the details, with th
   const none = await load(original);
   const { first, diagnostics } = await load(exi);
   assert.deepEqual([first.name, first.format, first.compression], [none.first.name, 'XMP', 'EXI']);
-  assert.ok(diagnostics.some((d) => /metadata compression EXI not supported/.test(d.params?.reason ?? '')));
+  // The data is plain XML, not an EXI stream.
+  assert.ok(diagnostics.some((d) => /not an EXI stream/.test(d.params?.reason ?? '')));
 });
 
 test('an empty MO name stays empty when the data cannot be read (M3)', async () => {

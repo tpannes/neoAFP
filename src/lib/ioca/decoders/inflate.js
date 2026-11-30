@@ -44,7 +44,31 @@ const FIXED = (() => {
  * @returns {Uint8Array} Decompressed bytes (as far as the data goes, if it is cut or broken).
  */
 export function inflate(data, expected = 0) {
-  let pos = (data.length >= 2 && (data[0] & 0x0f) === 8 && ((data[0] << 8) | data[1]) % 31 === 0) ? 2 : 0;
+  const pos = (data.length >= 2 && (data[0] & 0x0f) === 8 && ((data[0] << 8) | data[1]) % 31 === 0) ? 2 : 0;
+  return run(data, pos, expected, false).bytes;
+}
+
+/**
+ * Inflates one raw Deflate stream (RFC 1951, no wrapper) that starts at a given offset, and tells
+ * where it ends, for formats that put several streams one after another (EXI compression, T399).
+ * @param {Uint8Array} data Bytes.
+ * @param {number} [start] Offset of the stream.
+ * @returns {{bytes: Uint8Array, end: number}} Decompressed bytes and the offset after the stream.
+ * @throws {RangeError} If the stream is cut or broken.
+ */
+export function inflateRaw(data, start = 0) {
+  return run(data, start, 0, true);
+}
+
+/**
+ * Decodes Deflate blocks up to the final block.
+ * @param {Uint8Array} data Bytes.
+ * @param {number} pos Offset of the first block.
+ * @param {number} expected Expected output size (a hint).
+ * @param {boolean} strict Throw on cut or broken data instead of keeping what was decoded.
+ * @returns {{bytes: Uint8Array, end: number}} Decompressed bytes and the offset after the last block.
+ */
+function run(data, pos, expected, strict) {
   let bitBuf = 0;
   let bitCnt = 0;
   let out = new Uint8Array(Math.max(expected, 1024));
@@ -90,6 +114,7 @@ export function inflate(data, expected = 0) {
         bitCnt = 0;
         const n = data[pos] | (data[pos + 1] << 8);
         pos += 4;
+        if (strict && pos + n > data.length) throw new RangeError('deflate data ends early');
         need(n);
         out.set(data.subarray(pos, pos + n), len);
         len += Math.min(n, data.length - pos);
@@ -137,8 +162,9 @@ export function inflate(data, expected = 0) {
         }
       }
     }
-  } catch {
+  } catch (e) {
     // Cut or broken data: keep what was decoded.
+    if (strict) throw e;
   }
-  return out.subarray(0, len);
+  return { bytes: out.subarray(0, len), end: pos };
 }

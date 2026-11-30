@@ -11,9 +11,11 @@
  *   rdf:Description), whose fields are named "parent/field"; structures in arrays (e.g.
  *   xmpMM:History) are named "parent[n]/field".
  * - Metadata Object (MOCA Reference AFPC-0013-02, Table 4 "MO Syntax"): MOLength, HeaderLength,
- *   MOType, MOFormat, MOCompression (NONE, GZIP; EXI is permanently out of scope, spec
- *   Assumptions "Never supported", T399), MOName, MOData.
+ *   MOType, MOFormat, MOCompression (NONE, GZIP, EXI: schema-less EXI streams, meta/exi.js,
+ *   T399), MOName, MOData.
  */
+
+import { decodeExi } from './exi.js';
 
 const RDF = 'http://www.w3.org/1999/02/22-rdf-syntax-ns#';
 const XML_NS = 'http://www.w3.org/XML/1998/namespace';
@@ -303,6 +305,7 @@ export async function readMetadataObject(d) {
   };
   let data = d.subarray(4 + headerLength);
   try {
+    if (header.compression === 'EXI') return { ...header, rawText: decodeExi(data).xml };
     if (header.compression === 'GZIP') {
       // The platform may give no message for damaged data (M4): the reason is named here.
       try {
@@ -310,10 +313,10 @@ export async function readMetadataObject(d) {
       } catch (e) {
         throw new Error(`GZIP decompression failed${e?.message ? `: ${e.message}` : ''}`);
       }
-    }
-    else if (header.compression !== 'NONE') throw new Error(`metadata compression ${header.compression} not supported`);
+    } else if (header.compression !== 'NONE') throw new Error(`metadata compression ${header.compression} not supported`);
   } catch (e) {
-    // The header stays readable, so it is shown with the message (EXI, damaged GZIP; re-review W3).
+    // The header stays readable, so it is shown with the message (EXI with a schema, damaged
+    // GZIP or EXI data; re-review W3).
     throw Object.assign(new Error(e.message), { header });
   }
   return { ...header, rawText: decodeXmlBytes(data) };
