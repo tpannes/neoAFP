@@ -334,9 +334,11 @@ class Body {
       if (!e) throw new Error('invalid EXI global value identifier');
       return e.value;
     }
-    const s = this.r.chars(n - 2);
+    // The length counts characters (code points, 7.1.10), not UTF-16 units: U+20000 is one.
+    const length = n - 2;
+    const s = this.r.chars(length);
     const cap = this.o.valuePartitionCapacity;
-    if (cap !== 0 && s.length > 0 && s.length <= this.o.valueMaxLength) {
+    if (cap !== 0 && length > 0 && length <= this.o.valueMaxLength) {
       if (!t.local.has(key)) t.local.set(key, []);
       const list = t.local.get(key);
       const old = t.global[t.globalId];

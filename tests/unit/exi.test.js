@@ -89,3 +89,13 @@ test('a Metadata Object with MOCompression EXI gives its XMP properties', async 
   // Damaged EXI data keeps the header with the message.
   await assert.rejects(readMetadataObject(metadataObject('<x/>', { compression: 'EXI' })), (e) => e.header?.compression === 'EXI' && /not an EXI stream/.test(e.message));
 });
+
+test('valueMaxLength counts characters, not UTF-16 units: U+20000 is one (review EXI-01)', async () => {
+  // dc:subject with U+20000 twice, valueMaxLength 1: a literal, then a local value hit.
+  const data = Buffer.from('oAIBqCtodHRwOi8vd3d3LnczLm9yZy8xOTk5LzAyLzIyLXJkZi1zeW50YXgtbnMjBFJERqBiIyubG5NLg6NLe3QIGh0dHA6Ly9wdXJsLm9yZy9kYy9lbGVtZW50cy8xLjEvCHN1YmplY3SgIhMLPQDbGnA4CACFADABA', 'base64');
+  const { xml, options } = decodeExi(new Uint8Array(data));
+  assert.equal(options.valueMaxLength, 1);
+  assert.equal([...xml.matchAll(/<rdf:li>\u{20000}<\/rdf:li>/gu)].length, 2);
+  const mo = await readMetadataObject(metadataObject(null, { name: 'Probe', compression: 'EXI', data: new Uint8Array(data) }));
+  assert.deepEqual(parseXmp(mo.rawText).properties.find((p) => p.name === 'subject').values, ['\u{20000}', '\u{20000}']);
+});
