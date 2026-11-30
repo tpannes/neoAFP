@@ -69,8 +69,10 @@ const UP3I_CUT = { 0x0001: 'separationCut', 0x0002: 'perforationCut', 0x0003: 'c
 /**
  * Reads the finishing operations of a Medium Finishing Control.
  * @param {Uint8Array} d MFC data.
- * @returns {{operation: string, edge: string|null, count: number, up3i?: boolean}[]} Operations from
- *   Finishing Operation X'85' and UP3i Finishing Operation X'8E' triplets (unknown types as "X'nn'").
+ * @returns {{operation: string, edge: string|null, count: number, up3i?: boolean,
+ *   referenceSystem?: 'afp'|'up3i'|null, axisOffset?: number|null, positions?: (number|null)[]}[]}
+ *   Operations from Finishing Operation X'85' and UP3i Finishing Operation X'8E' triplets (unknown
+ *   types as "X'nn'"); UP3i offsets and positions in millipoints (1/72000 inch).
  */
 export function readFinishing(d) {
   const out = [];
@@ -91,10 +93,22 @@ export function readFinishing(d) {
       const param = u(d, pos + 5, 2);
       if (type !== 0x00) {
         const name = (type === 0x04 && UP3I_STAPLE[param]) || (type === 0x05 && UP3I_CUT[param]) || UP3I_FINISHING[type];
+        const ref = d[pos + 7];
+        const count = d[pos + 8] ?? 0;
+        // Axis offset (bytes 9–12) and positions on the axis (4 bytes each, bytes 13 …) in
+        // millipoints (1/72000 inch); 0 = device default (T427).
+        const mpt = (at) => (at + 4 <= pos + len ? u(d, at, 4) : 0);
+        const positions = [];
+        for (let k = 0, at = pos + 13; k < count && at + 4 <= pos + len; k++, at += 4) positions.push(mpt(at) || null);
         out.push({
           operation: name ?? `X'${type.toString(16).toUpperCase().padStart(2, '0')}'`,
-          edge: EDGES[d[pos + 7] & 0x0f] && (d[pos + 7] & 0xf0) <= 0x10 ? EDGES[d[pos + 7] & 0x0f] : null,
-          count: d[pos + 8] ?? 0,
+          edge: EDGES[ref & 0x0f] && (ref & 0xf0) <= 0x10 ? EDGES[ref & 0x0f] : null,
+          // X'1n': the corner or edge in the UP3I coordinate system (UP3I "Form" and medium
+          // origin), X'0n': of the sheet as AFP sees it.
+          referenceSystem: (ref & 0xf0) === 0x10 && (ref & 0x0f) <= 3 ? 'up3i' : (ref & 0xf0) === 0 && (ref & 0x0f) <= 3 ? 'afp' : null,
+          count,
+          axisOffset: mpt(pos + 9) || null,
+          ...(positions.some((v) => v !== null) ? { positions } : {}),
           up3i: true,
         });
       }

@@ -27,9 +27,10 @@
  */
 
 import { ocaColorSpec, extendedColorSpec, colorSpecField } from '../render/color-spec.js';
-import { collectFields } from '../modca/access.js';
+import { collectFields, mergeSegments } from '../modca/access.js';
 import { u, triplets, toPageUnits } from '../modca/bytes.js';
-import { registerObjectRenderer, readObjectArea, objectRendererFor } from '../render/page-renderer.js';
+import { registerObjectRenderer, readObjectArea, objectRendererFor, readObjectFonts } from '../render/page-renderer.js';
+import { deviceResolution } from '../ioca/ioca.js';
 import { readCommonTriplets } from '../modca/structures.js';
 import { placeItems } from '../render/transform.js';
 import { extendedColor, NAMED_COLORS } from '../ptoca/ptoca.js';
@@ -171,7 +172,36 @@ export function readBsd(d) {
     height: elementHeight === 0xffff ? null : elementHeight * unit * (d[20] || 1),
     ratio: wideToNarrow(u(d, 21, 2)),
     desiredWidth: u(d, 10, 2) * unit,
+    // Local id of the HRI font (byte 14); X'FF' = the device's default font (T420).
+    hriFont: d[14] === 0xff ? null : d[14],
   };
+}
+
+/**
+ * The glyph run of a human-readable interpretation: in the HRI font of the descriptor when it is
+ * mapped (its glyphs, advances and size), else in a monospaced substitute of the given size.
+ * @param {string} text HRI text.
+ * @param {number} size Substitute size in page units.
+ * @param {BarcodeDescriptor & {hriHandle?: object}} bsd Descriptor (with the resolved HRI font).
+ * @returns {{font: object, ids: any[], chars: string[], dx: number[], width: number, size: number}}
+ *   Run parts and its width.
+ */
+export function hriRun(text, size, bsd) {
+  const chars = [...text];
+  const f = bsd.hriHandle;
+  const codes = f?.encode ? chars.map((c) => f.encode(c)) : null;
+  if (f && codes && codes.every((c) => c !== null)) {
+    const dx = [];
+    let x = 0;
+    const ids = codes.map((code) => {
+      const g = f.glyph(code);
+      dx.push(x);
+      x += g.advance;
+      return g.id;
+    });
+    return { font: f.descriptor, ids, chars, dx, width: x, size: f.descriptor.size ?? size };
+  }
+  return { font: { kind: 'substitute', family: 'monospace', size, name: 'HRI' }, ids: chars, chars, dx: chars.map((_, i) => i * 0.6 * size), width: chars.length * 0.6 * size, size };
 }
 
 /**
@@ -710,12 +740,16 @@ export function layoutLinear(sym, bsd, bsa, place, rotation, src) {
   let X = (bsd.moduleMils ?? defaultModuleMils(bsd)) * 1.44;
   // Desired symbol width (BSD bytes 10–11) replaces the module width when given.
   if (bsd.desiredWidth > 0 && sym.width > 0) X = bsd.desiredWidth / sym.width;
+  // Device pels (BCOCA FAQ, "Recommended Module-Width-to-Pel Algorithm"): the narrow module is
+  // rounded to whole pels first, then every bar and space as a multiple of it (T430).
+  const pel = bsd.deviceResolution ? 1440 / bsd.deviceResolution : null;
+  if (pel) X = Math.max(1, Math.round(X / pel)) * pel;
+  const snap = (v) => (pel ? Math.round(v / pel) * pel : v);
   const ox = bsa.x * bsd.unit;
   const oy = bsa.y * bsd.unit;
   const H = bsd.height ?? defaultHeight(bsd, sym.width * X);
   const items = [];
   const hriSize = sym.retail ? 9 * X : Math.min(240, Math.max(120, 10 * X));
-  const charWidth = 0.6 * hriSize; // monospace substitute font
   // Retail symbols: the total height includes the HRI (BSD element height description); guard
   // bars reach 5 modules below the other bars (GS1).
   const mainBarH = sym.retail && sym.parts.some((p) => p.role === 'main') ? Math.max(H - hriSize, H * 0.5) : H;
@@ -733,7 +767,7 @@ export function layoutLinear(sym, bsd, bsa, place, rotation, src) {
       const hasMain = sym.parts.some((p) => p.role === 'main');
       const top = supplement && hasMain ? hriSize + X : 0;
       part.elements.forEach((w, i) => {
-        const width = w * X;
+        const width = snap(w * X);
         if (i % 2 === 0) {
           const bottom = supplement ? (hasMain ? guardH : H) : (part.guards?.[bar] ? guardH : mainBarH);
           rect(x, top, width, bottom - top);
@@ -760,8 +794,9 @@ export function layoutLinear(sym, bsd, bsa, place, rotation, src) {
   }
   if (!bsa.noHri) {
     for (const h of sym.hri) {
-      const size = h.small ? hriSize * 0.75 : hriSize;
-      const textWidth = h.text.length * 0.6 * size;
+      const run = hriRun(h.text, h.small ? hriSize * 0.75 : hriSize, bsd);
+      const size = run.size;
+      const textWidth = run.width;
       let x = h.x * X - (h.align === 'center' ? textWidth / 2 : h.align === 'right' ? textWidth : 0);
       let y;
       if (bsa.suppress) {
@@ -777,12 +812,10 @@ export function layoutLinear(sym, bsd, bsa, place, rotation, src) {
       } else {
         y = H + X + 0.8 * size; // below (default)
       }
-      const chars = [...h.text];
       const [px, py] = place(ox + x, oy + y);
       items.push({
         type: 'glyphRun', x: px, y: py, rotation, color: bsd.color, ...colorSpecField(bsd.colorSpec),
-        font: { kind: 'substitute', family: 'monospace', size, name: 'HRI' },
-        ids: chars, chars, dx: chars.map((_, i) => i * (h.small ? 0.6 * size : charWidth)), text: h.text, ...src,
+        font: run.font, ids: run.ids, chars: run.chars, dx: run.dx, text: h.text, ...src,
       });
     }
   }
@@ -832,7 +865,10 @@ function rowTops(sym, bsd, X) {
  * @returns {object[]} Items.
  */
 export function layoutMatrix(sym, bsd, bsa, place, src, rotation = 0) {
-  const X = (bsd.moduleMils ?? ({ 0x1c: 21, 0x1e: 14, 0x26: 14, 0x24: 10 }[bsd.type] ?? 12)) * 1.44;
+  const mils = (bsd.moduleMils ?? ({ 0x1c: 21, 0x1e: 14, 0x26: 14, 0x24: 10 }[bsd.type] ?? 12)) * 1.44;
+  // Modules of whole device pels (BCOCA FAQ, T430).
+  const pel = bsd.deviceResolution ? 1440 / bsd.deviceResolution : null;
+  const X = pel ? Math.max(1, Math.round(mils / pel)) * pel : mils;
   const tops = rowTops(sym, bsd, X);
   const ox = bsa.x * bsd.unit;
   const oy = bsa.y * bsd.unit;
@@ -850,16 +886,15 @@ export function layoutMatrix(sym, bsd, bsa, place, src, rotation = 0) {
   }
   const items = commands.length ? [{ type: 'path', commands, fill: bsd.color, ...colorSpecField(bsd.colorSpec), stroke: null, lineWidth: 0, ...src }] : [];
   if (sym.hri && !bsa.noHri) {
-    const size = Math.min(240, Math.max(120, 10 * X));
-    const chars = [...sym.hri];
+    const run = hriRun(sym.hri, Math.min(240, Math.max(120, 10 * X)), bsd);
+    const size = run.size;
     const H = tops[tops.length - 1];
-    const x = bsa.suppress ? 0 : (sym.cols * X) / 2 - (chars.length * 0.6 * size) / 2;
+    const x = bsa.suppress ? 0 : (sym.cols * X) / 2 - run.width / 2;
     const y = bsa.suppress ? 0 : bsa.position === 2 ? -X - 0.2 * size : H + X + 0.8 * size;
     const [px, py] = place(ox + x, oy + y);
     items.push({
       type: 'glyphRun', x: px, y: py, rotation, color: bsd.color, ...colorSpecField(bsd.colorSpec),
-      font: { kind: 'substitute', family: 'monospace', size, name: 'HRI' },
-      ids: chars, chars, dx: chars.map((_, i) => i * 0.6 * size), text: sym.hri, ...src,
+      font: run.font, ids: run.ids, chars: run.chars, dx: run.dx, text: sym.hri, ...src,
     });
   }
   return items;
@@ -904,17 +939,16 @@ export function layoutPostal(sym, bsd, bsa, place, rotation, src) {
   });
   const items = [{ type: 'path', commands, fill: bsd.color, ...colorSpecField(bsd.colorSpec), stroke: null, lineWidth: 0, ...src }];
   if (sym.hri && !bsa.noHri) {
-    const size = 160;
+    const run = hriRun(sym.hri, 160, bsd);
+    const size = run.size;
     const width = (sym.bars.length - 1) * pitch + barWidth;
-    const chars = [...sym.hri];
-    const x = width / 2 - (chars.length * 0.6 * size) / 2;
+    const x = width / 2 - run.width / 2;
     const above = bsa.position === 2 || (sym.hriAbove && bsa.position !== 1);
     const y = above ? -0.05 * 1440 - 0.2 * size : H + 0.05 * 1440 + 0.8 * size;
     const [px, py] = place(ox + x, oy + y);
     items.push({
       type: 'glyphRun', x: px, y: py, rotation, color: bsd.color, ...colorSpecField(bsd.colorSpec),
-      font: { kind: 'substitute', family: 'monospace', size, name: 'HRI' },
-      ids: chars, chars, dx: chars.map((_, i) => i * 0.6 * size), text: sym.hri, ...src,
+      font: run.font, ids: run.ids, chars: run.chars, dx: run.dx, text: sym.hri, ...src,
     });
   }
   return items;
@@ -999,6 +1033,13 @@ async function renderBarcode(r, file, row, env, origin, areaOverride = null) {
     return [placeholder('decodeFailed')];
   }
   const bsd = readBsd(bdd.data);
+  // Module widths are rounded to the device's pels: the document's resolution (T430).
+  bsd.deviceResolution = deviceResolution(r);
+  // HRI font (BSD byte 14): a local id of the object's or the including page's font mapping.
+  if (bsd.hriFont !== null && !TWO_D.has(bsd.type)) {
+    const spec = (await readObjectFonts(file, row, env)).get(bsd.hriFont);
+    if (spec) bsd.hriHandle = await r.fonts.resolve(spec);
+  }
   // A Color Specification on the including Include Object overrides the descriptor's color
   // (MO:DCA IOB X'4E').
   const given = area.defaultColor ?? env.defaultColor ?? null;
@@ -1015,7 +1056,8 @@ async function renderBarcode(r, file, row, env, origin, areaOverride = null) {
   const name = BARCODE_TYPES[bsd.type] ?? `type X'${bsd.type.toString(16).toUpperCase().padStart(2, '0')}'`;
   const place = placer(at, area.rotation ?? 0);
   const items = [];
-  for (const f of fields.filter((x) => x.id === BDA)) {
+  // A BDA split over several fields (segmentation flag X'20') is one symbol's data.
+  for (const f of mergeSegments(fields.filter((x) => x.id === BDA), file.index)) {
     const bsa = readBsa(f.data, bsd);
     let sym;
     try {

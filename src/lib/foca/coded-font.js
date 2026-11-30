@@ -27,14 +27,15 @@ const CFI = 0xd38c8a;
  */
 
 /**
- * Specified Vertical Font Size of a Coded Font Index group (FOCA Reference, CFI bytes 16–17): in
- * 20ths of a point (1440ths of an inch); 0 means no size. Values above the MO:DCA/IPDS range
- * (0–32,767), such as X'FFF0' written by some generators, are no size either.
- * @param {number} value Raw value.
+ * Specified Vertical Font Size of the Coded Font Index (FOCA, CFI bytes 16–17): 1/20 point
+ * (1/1440 inch), 0 = none. FOCA allows 1–65,535 and recommends at most 32,767; some generators
+ * write X'FFF0' (or X'FFFF') in outline coded fonts to say "no size", so only these two values
+ * besides 0 give no size (T423, maintainer decision 2026-11-30).
+ * @param {number} value CFI value.
  * @returns {number|null} Size in 1/1440 inch, or null.
  */
 export function specifiedSize(value) {
-  return value > 0 && value <= 32767 ? value : null;
+  return value > 0 && value !== 0xfff0 && value !== 0xffff ? value : null;
 }
 
 /**

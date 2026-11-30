@@ -10,7 +10,7 @@
  * page (FR-040, FR-080).
  */
 
-import { fieldData, childRows } from '../modca/access.js';
+import { fieldData, childRows, mergeSegments } from '../modca/access.js';
 import {
   decodePGD, decodePTD, decodeMCF1, decodeMCF2, decodeMDR, decodeInclude, decodeOBP, decodeOBD, decodeBeginName, encryptionOf,
 } from '../modca/structures.js';
@@ -374,10 +374,32 @@ async function renderText(r, file, row, env, origin) {
   const parts = [];
   /** Field row of each part (the Presentation Text Data field; the descriptor for initial text). */
   const partRows = [];
-  if (ptd?.initialText?.length) { parts.push(ptd.initialText); partRows.push(row); }
-  for (const child of childRows(index, row)) {
-    if (index.id[child] === ID.PTX) { parts.push(await fieldData(file, child)); partRows.push(child); }
+  /** Physical PTX fields of each part with their start in it (more than one: a segmented PTX). */
+  const partSegments = [];
+  if (ptd?.initialText?.length) { parts.push(ptd.initialText); partRows.push(row); partSegments.push(null); }
+  // A PTX split over several fields (segmentation flag X'20', split at any byte) is one parameter
+  // string: its parts are joined before the text is read (MO:DCA "Structured Field Segmentation").
+  const ptxFields = [];
+  for (const child of childRows(index, row)) if (index.id[child] === ID.PTX) ptxFields.push({ row: child, id: ID.PTX, data: await fieldData(file, child) });
+  for (const m of mergeSegments(ptxFields, index)) {
+    parts.push(m.data);
+    partRows.push(m.row);
+    partSegments.push(m.segments.length > 1 ? m.segments : null);
   }
+  /**
+   * The PTX fields a run of a part comes from: the field of its first character and, for a
+   * segmented PTX, all fields with their starts (byte positions `at` count in the joined data).
+   * @param {number} part Part number.
+   * @param {(number|null)[]} at Byte positions of the characters.
+   * @returns {{textField: number, textSegments?: [number, number][]}} Fields.
+   */
+  const fieldsOf = (part, at) => {
+    const segs = partSegments[part];
+    if (!segs) return { textField: partRows[part] ?? row };
+    const first = at.find((a) => a !== null && a >= 0) ?? 0;
+    const own = segs.findLast((x) => x.start <= first) ?? segs[0];
+    return { textField: own.row, textSegments: segs.map((x) => [x.row, x.start]) };
+  };
   const fonts = new Map();
   for (const [lid, spec] of fontSpecs) fonts.set(lid, await r.fonts.resolve(spec));
   if (fonts.size === 0) fonts.set(0, await r.fonts.resolve({ codedFont: '' }));
@@ -414,7 +436,7 @@ async function renderText(r, file, row, env, origin) {
         // Character rotation: glyphs are turned and centered like rotated TrueType characters.
         ...(gf.descriptor.charRotation ? { widths: seg.glyphs.map((g) => gf.widthOf(g.id)) } : {}),
         chars, text: seg.text ?? chars.join(''), codes: seg.glyphs.map((g) => g.id), at: seg.glyphs.map((g) => g.at ?? -1),
-        sourceField: row, textField: partRows[seg.part] ?? row, fileId: file.id,
+        sourceField: row, ...fieldsOf(seg.part, seg.glyphs.map((g) => g.at)), fileId: file.id,
       });
       continue;
     }
@@ -434,7 +456,7 @@ async function renderText(r, file, row, env, origin) {
       at: seg.glyphs.map((g) => g.at ?? -1),
       // Rotated TrueType characters: their horizontal escapement, to center them on the baseline.
       ...(font.kind === 'truetype' && font.descriptor.charRotation ? { widths: seg.glyphs.map((g) => font.glyph(g.code)?.width ?? font.glyph(g.code)?.advance ?? 0) } : {}),
-      sourceField: row, textField: partRows[seg.part] ?? row, fileId: file.id,
+      sourceField: row, ...fieldsOf(seg.part, seg.glyphs.map((g) => g.at)), fileId: file.id,
     });
   }
   for (const rule of rules) {
@@ -446,7 +468,7 @@ async function renderText(r, file, row, env, origin) {
     const [x2, y2] = textToPage(ja, jb, rule.iDeg, rule.bDeg, space);
     // Like glyph runs, rules (underscores, DIR/DBR lines) know the PTX field that drew them.
     items.push({ type: 'rule', x1, y1, x2, y2, thickness: Math.abs(rule.width), color: rule.color, ...colorSpecField(rule.colorSpec), sourceField: row,
-      textField: partRows[rule.part] ?? row, fileId: file.id });
+      ...fieldsOf(rule.part, []), fileId: file.id });
   }
   return placeItems(items, place);
 }

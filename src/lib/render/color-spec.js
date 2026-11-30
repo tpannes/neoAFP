@@ -15,6 +15,8 @@
  *   ColSize1–4, ColValue).
  */
 
+import { colorComponents, signedComponent } from './color-components.js';
+
 /** Standard OCA color names. */
 const OCA_NAMES = {
   0x0000: 'Default', 0x0001: 'Blue', 0x0002: 'Red', 0x0003: 'Pink/Magenta', 0x0004: 'Green',
@@ -60,18 +62,14 @@ export function ocaColorSpec(value) {
  */
 export function extendedColorSpec(d) {
   if (!d || d.length < 11) return null;
-  const space = d[1];
-  const value = d.subarray(10);
-  const bits = d[6] || 8;
-  const max = 2 ** bits - 1;
-  const at = (k) => (bits === 16 ? (value[2 * k] << 8) | value[2 * k + 1] : value[k]) ?? 0;
+  const { space, sizes, values, max } = colorComponents(d);
   let shown;
-  if (space === 0x40) shown = OCA_NAMES[(value[0] << 8) | value[1]] ?? hexOf((value[0] << 8) | value[1]);
-  // CIELab: L 0–100 in ColSize1 bits, a* and b* signed 8-bit.
-  else if (space === 0x08) shown = `${fmt((value[0] * 100) / 255)} ${value[1] > 127 ? value[1] - 256 : value[1]} ${value[2] > 127 ? value[2] - 256 : value[2]}`;
-  else if (space === 0x04) shown = `${[0, 1, 2, 3].map((k) => Math.round((at(k) * 100) / max)).join(' ')} %`;
-  else if (space === 0x06) shown = `#${(value[0] << 8) | value[1]}${value.length >= 3 ? ` · ${value[2]} %` : ''}`;
-  else shown = [0, 1, 2].map(at).join(' ');
+  if (space === 0x40) shown = OCA_NAMES[values[0]] ?? hexOf(values[0]);
+  // CIELab: L 0–100, a* and b* signed (T418: each with its own bit size).
+  else if (space === 0x08) shown = `${fmt(max[0] ? (values[0] * 100) / max[0] : 0)} ${fmt(signedComponent(values[1], sizes[1]))} ${fmt(signedComponent(values[2], sizes[2]))}`;
+  else if (space === 0x04) shown = `${[0, 1, 2, 3].map((k) => Math.round(max[k] ? (values[k] * 100) / max[k] : 0)).join(' ')} %`;
+  else if (space === 0x06) shown = `#${values[0]}${sizes[1] === 8 ? ` · ${values[1]} %` : ''}`;
+  else shown = [0, 1, 2].map((k) => values[k]).join(' ');
   return { space: COLOR_SPACES[space] ?? hexOf(space), value: shown };
 }
 

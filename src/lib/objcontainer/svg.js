@@ -56,3 +56,51 @@ export function withSvgSize(text, width, height) {
     return bare.replace(/^<svg/i, `<svg width="${width}" height="${height}"`);
   });
 }
+
+/** Generic CSS font families: the browser has these itself. */
+const GENERIC = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'inherit', 'initial']);
+
+/**
+ * The font families an SVG asks for (font-family attributes and style properties).
+ * @param {string} text SVG text.
+ * @returns {string[]} Family names, without generic families.
+ */
+export function svgFontFamilies(text) {
+  const out = new Set();
+  // As an attribute (font-family="…") or a CSS property (font-family: …, in style attributes and
+  // style elements; names may be quoted).
+  for (const m of text.matchAll(/font-family\s*(?:=\s*(["'])([^"']*)\1|:\s*([^;>}"]+))/gi)) {
+    for (const name of (m[2] ?? m[3]).split(',')) {
+      const n = name.trim().replace(/^'|'$/g, '').trim();
+      if (n && !GENERIC.has(n.toLowerCase())) out.add(n);
+    }
+  }
+  return [...out];
+}
+
+/**
+ * Base64 of bytes (works in browsers and Node.js).
+ * @param {Uint8Array} bytes Bytes.
+ * @returns {string} Base64 text.
+ */
+function base64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+/**
+ * Puts fonts into an SVG as @font-face rules with data URIs, so that an SVG drawn as an image
+ * (which cannot load anything) uses the TrueType/OpenType fonts of the AFP resources (AFPC SVG
+ * Subset: "The SVG renderer will have access to all OTF/TTF fonts referenced as secondary
+ * resources", T425).
+ * @param {string} text SVG text.
+ * @param {{family: string, bytes: Uint8Array, weight?: string, style?: string}[]} fonts Fonts with
+ *   the family name the SVG uses.
+ * @returns {string} SVG text with a style element after the root's start tag.
+ */
+export function withSvgFonts(text, fonts) {
+  if (!fonts.length) return text;
+  const rules = fonts.map((f) => `@font-face{font-family:"${f.family.replace(/"/g, '')}";src:url(data:font/ttf;base64,${base64(f.bytes)});font-weight:${f.weight ?? 'normal'};font-style:${f.style ?? 'normal'}}`);
+  return text.replace(/<svg\b[^>]*>/i, (tag) => `${tag}<style>${rules.join('')}</style>`);
+}

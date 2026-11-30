@@ -24,6 +24,7 @@
 
 import { fieldRegistry } from './index.js';
 import { ebcdicName } from '../bytes.js';
+import { FGID_TYPEFACES } from '../../foca/fgid-table.js';
 
 /**
  * @typedef {object} DecodedField
@@ -101,6 +102,20 @@ const withTriplets = (layout, tripletsAt) => (d) => ({
   parameters: fixed(d, layout),
   tripletRanges: tripletsAt !== null && d.length > tripletsAt ? [[tripletsAt, d.length]] : [],
 });
+
+/**
+ * Adds the registered typeface (AFPC Font Typeface Registry) to the FGID parameter as a note.
+ * @param {(d: Uint8Array) => DecodedField} decode Decoder of the Font Descriptor.
+ * @returns {(d: Uint8Array) => DecodedField} Decoder.
+ */
+const withTypeface = (decode) => (d) => {
+  const out = decode(d);
+  for (const p of out.parameters) {
+    const face = p.name === 'FGID' ? FGID_TYPEFACES.get(p.value) : null;
+    if (face) p.note = face[1] ? `${face[0]} (${face[1]})` : face[0];
+  }
+  return out;
+};
 
 /**
  * Decoder for fields made of repeating groups with a 2-byte length followed by triplets
@@ -384,10 +399,10 @@ Object.assign(DECODERS, {
     return { parameters, tripletRanges: [] };
   },
   // FOCA
-  0xd3a689: withTriplets([[0, 32, 'char', 'TypeFcDesc'], [32, 1, 'code', 'FtWtClass'], [33, 1, 'code', 'FtWdClass'],
+  0xd3a689: withTypeface(withTriplets([[0, 32, 'char', 'TypeFcDesc'], [32, 1, 'code', 'FtWtClass'], [33, 1, 'code', 'FtWdClass'],
     [34, 2, 'ubin', 'MaxPtSize'], [36, 2, 'ubin', 'NomPtSize'], [38, 2, 'ubin', 'MinPtSize'], [40, 2, 'ubin', 'MaxHSize'],
     [42, 2, 'ubin', 'NomHSize'], [44, 2, 'ubin', 'MinHSize'], [46, 1, 'code', 'DsnGenCls'], [47, 1, 'code', 'DsnSubCls'],
-    [48, 1, 'code', 'DsnSpcGrp'], [64, 2, 'code', 'FtDsFlags'], [76, 2, 'ubin', 'GCSGID'], [78, 2, 'ubin', 'FGID']], 80), // FND
+    [48, 1, 'code', 'DsnSpcGrp'], [64, 2, 'code', 'FtDsFlags'], [76, 2, 'ubin', 'GCSGID'], [78, 2, 'ubin', 'FGID']], 80)), // FND
   0xd3a789: withTriplets([[1, 1, 'code', 'PatTech'], [3, 1, 'code', 'FntFlags'], [4, 1, 'code', 'XUnitBase'],
     [5, 1, 'code', 'YUnitBase'], [6, 2, 'ubin', 'XftUnits'], [8, 2, 'ubin', 'YftUnits'], [10, 2, 'ubin', 'MaxBoxWd'],
     [12, 2, 'ubin', 'MaxBoxHt'], [14, 1, 'ubin', 'FNORGLen'], [15, 1, 'ubin', 'FNIRGLen'], [16, 1, 'code', 'PatAlign'],

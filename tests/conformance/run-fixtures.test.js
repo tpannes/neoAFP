@@ -106,8 +106,15 @@ async function checkExpectations(ws, file, expected) {
           `decodedFields @${exp.offset} parameters`);
       }
       if (exp.triplets) {
-        assert.deepEqual(field.triplets.map((t) => ({ id: t.id, decoded: t.decoded })), exp.triplets,
-          `decodedFields @${exp.offset} triplets`);
+        // Triplets: same ids in the same order; of each decoded value only the keys the
+        // expectation names are compared, so values the decoders learn later (e.g. a font
+        // descriptor's `name`) do not break older fixtures (T424).
+        const actual = field.triplets.map((t, i) => ({
+          id: t.id,
+          decoded: t.decoded && exp.triplets[i]?.decoded && typeof t.decoded === 'object' && !Array.isArray(t.decoded)
+            ? Object.fromEntries(Object.keys(exp.triplets[i].decoded).map((k) => [k, t.decoded[k]])) : t.decoded,
+        }));
+        assert.deepEqual(actual, exp.triplets, `decodedFields @${exp.offset} triplets`);
       }
     }
   }

@@ -113,6 +113,37 @@ export function joinSegments(fields, index) {
 }
 
 /**
+ * Joins segmented fields (MO:DCA "Structured Field Segmentation": a field with flag X'20' is
+ * continued by the next field of the same identifier, split at any byte) into logical fields,
+ * keeping where each physical field's data starts in the joined data.
+ * @param {{row: number, id: number, data: Uint8Array}[]} fields Fields in order.
+ * @param {import('./field-index.js').FieldIndex} index Field index (for the flags).
+ * @returns {{row: number, id: number, data: Uint8Array, segments: {row: number, start: number}[]}[]}
+ *   Logical fields: the first physical field's row and identifier, the joined data, and the
+ *   physical fields with their start in it (one entry for an unsegmented field).
+ */
+export function mergeSegments(fields, index) {
+  const out = [];
+  let open = null;
+  for (const f of fields) {
+    if (open && open.id === f.id) {
+      open.segments.push({ row: f.row, start: open.length });
+      open.parts.push(f.data);
+      open.length += f.data.length;
+    } else {
+      if (open) out.push(open);
+      open = { row: f.row, id: f.id, parts: [f.data], length: f.data.length, segments: [{ row: f.row, start: 0 }] };
+    }
+    if ((index.flags[f.row] & 0x20) === 0) {
+      out.push(open);
+      open = null;
+    }
+  }
+  if (open) out.push(open);
+  return out.map(({ row, id, parts, segments }) => ({ row, id, data: concat(parts), segments }));
+}
+
+/**
  * Concatenates byte arrays.
  * @param {Uint8Array[]} parts Arrays.
  * @returns {Uint8Array} One array.

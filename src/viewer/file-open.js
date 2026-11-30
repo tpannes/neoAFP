@@ -15,10 +15,19 @@ export function pickFiles({ folder }) {
     input.type = 'file';
     input.multiple = true;
     if (folder) input.webkitdirectory = true;
+    // The input stays in the document until the choice is made: Safari may drop a detached input
+    // while it reads a large folder, and its change event is then lost (the folder opened only
+    // on the second try).
+    input.hidden = true;
+    document.body.append(input);
+    const done = (files) => {
+      input.remove();
+      resolve(files);
+    };
     input.addEventListener('change', () => {
-      resolve([...input.files].map((f) => ({ blob: f, name: f.name, path: f.webkitRelativePath || f.name })));
+      done([...input.files].map((f) => ({ blob: f, name: f.name, path: f.webkitRelativePath || f.name })));
     });
-    input.addEventListener('cancel', () => resolve([]));
+    input.addEventListener('cancel', () => done([]));
     input.click();
   });
 }

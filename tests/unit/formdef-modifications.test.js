@@ -105,7 +105,17 @@ test('UP3i Finishing Operation X\'8E\' is listed with the finishing operations (
   const up3i = [17, 0x8e, 0x01, 0x00, 0x04, 0x00, 0x01, 0x02, 0x01, 0, 0, 0, 0, 0, 0, 0, 0];
   const punch = [13, 0x8e, 0x02, 0x00, 0x0a, 0xff, 0xff, 0x03, 0x02, 0, 0, 0, 0];
   assert.deepEqual(readFinishing(Uint8Array.of(0, 0, 0, 0, ...up3i, ...punch)), [
-    { operation: 'cornerStaple', edge: 'top', count: 1, up3i: true },
-    { operation: 'punch', edge: 'left', count: 2, up3i: true },
+    { operation: 'cornerStaple', edge: 'top', referenceSystem: 'afp', count: 1, axisOffset: null, up3i: true },
+    { operation: 'punch', edge: 'left', referenceSystem: 'afp', count: 2, axisOffset: null, up3i: true },
+  ]);
+});
+
+test('UP3i finishing keeps the reference system, the axis offset and the positions (T427, external review P24)', async () => {
+  const { readFinishing } = await import('../../src/lib/formdef/formdef.js');
+  // Edge stitch at the top edge in UP3I coordinates (X'12'), 2 stitches, axis offset 7200 mpt
+  // (0.1 inch), positions 72000 and 144000 mpt (1 and 2 inches).
+  const op = [21, 0x8e, 0x01, 0x00, 0x04, 0x00, 0x04, 0x12, 0x02, 0, 0, 0x1c, 0x20, 0, 0x01, 0x19, 0x40, 0, 0x02, 0x32, 0x80];
+  assert.deepEqual(readFinishing(Uint8Array.of(0, 0, 0, 0, ...op)), [
+    { operation: 'edgeStitch', edge: 'top', referenceSystem: 'up3i', count: 2, axisOffset: 7200, positions: [72000, 144000], up3i: true },
   ]);
 });

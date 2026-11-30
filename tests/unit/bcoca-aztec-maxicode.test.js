@@ -102,7 +102,7 @@ test('an Aztec object: special functions with a structured append ID, default mo
   const special = bytes(0x80, 0x00, 0xff, 0xff, 0x00, 0x00, 1, 2, 2, ebcdic('AB'), 0x00);
   const model = await render(0x26, 0x01, special, ebcdic('AFP Consortium'));
   const [w, h] = extent(model.items.find((i) => i.type === 'path'));
-  const modules = Math.round(w / (14 * 1.44));
+  const modules = Math.round(w / 18); // 14 mils = 3.36 → 3 pels of 240 dpi (T430)
   assert.ok(modules === 15 || modules === 19, `compact symbol, ${modules} modules of 14 mils`);
   assert.ok(Math.abs(w - h) < 1e-6);
 });

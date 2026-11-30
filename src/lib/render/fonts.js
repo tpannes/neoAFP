@@ -229,6 +229,7 @@ export class FontManager {
       ...(baseAdjust ? { baselineShift: -baseAdjust } : {}),
       underscore: { position: (position.underscorePosition ?? 2) * scale, width: Math.max(1, (position.underscoreWidth ?? 1)) * scale },
       split: (bytes) => splitCodes(bytes, cp.doubleByte ? 2 : 1),
+      encode: unicodeEncoder(cp),
       glyph(code) {
         const entry = cp.map.get(code);
         const gcgid = entry?.gcgid ?? cp.defaultGcgid;
@@ -345,6 +346,8 @@ export class FontManager {
       baselineIncrement: (metrics.ascender - metrics.descender) * scale * 1.2,
       underscore: { position: em * 0.1, width: Math.max(1, em * 0.05) },
       split: text.split,
+      // Text in UTF-16 or UTF-8: a character's code is its code point.
+      encode: text.unicodeCodes ? (ch) => ch.codePointAt(0) : null,
       glyph(code) {
         const unicode = text.unicode(code);
         const f = pick(unicode.codePointAt(0) ?? 0);
@@ -399,7 +402,8 @@ export class FontManager {
    * code page table of its CPGID), UTF-8, or by default UTF-16BE (surrogate pairs joined).
    * @param {{cpgid: number|null, codePageName: string|null, utf8: boolean}|null} enc Encoding.
    * @returns {Promise<{split: (bytes: Uint8Array) => {code: number, length: number}[],
-   *   unicode: (code: number) => string}>} Splitter and code → text.
+   *   unicode: (code: number) => string, unicodeCodes?: boolean}>} Splitter, code → text, and
+   *   whether codes are Unicode code points.
    */
   async #dataObjectEncoding(enc) {
     if (enc?.cpgid || enc?.codePageName) {
@@ -421,9 +425,29 @@ export class FontManager {
         };
       }
     }
-    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code) };
-    return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code) };
+    if (enc?.utf8) return { split: splitUtf8, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true };
+    return { split: splitUtf16, unicode: (code) => String.fromCodePoint(code), unicodeCodes: true };
   }
+}
+
+/**
+ * Encodes characters into a code page (for text neoAFP sets itself, e.g. the human-readable
+ * interpretation of bar codes in an AFP font): the code point whose character it is.
+ * @param {{map: Map<number, {unicode?: string, gcgid?: string}>}} cp Code page.
+ * @returns {(ch: string) => number|null} Character → code, null if the code page lacks it.
+ */
+function unicodeEncoder(cp) {
+  let reverse = null;
+  return (ch) => {
+    if (!reverse) {
+      reverse = new Map();
+      for (const [code, entry] of cp.map) {
+        const u = entry.unicode ?? (entry.gcgid ? gcgidToUnicode(entry.gcgid) : null);
+        if (u && !reverse.has(u)) reverse.set(u, code);
+      }
+    }
+    return reverse.get(ch) ?? null;
+  };
 }
 
 /**

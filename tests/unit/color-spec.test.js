@@ -33,7 +33,9 @@ test('OCA names and extended colors in their color space', () => {
   assert.deepEqual(ocaColorSpec(0x1234), { space: 'OCA', value: "X'1234'" });
   assert.deepEqual(extendedColorSpec(extended(0x01, [8, 8, 8, 0], 0, 90, 180)), { space: 'RGB', value: '0 90 180' });
   assert.deepEqual(extendedColorSpec(extended(0x04, [16, 16, 16, 16], 0xff, 0xff, 0x33, 0x33, 0, 0, 0, 0)), { space: 'CMYK', value: '100 20 0 0 %' });
-  assert.deepEqual(extendedColorSpec(extended(0x06, [16, 0, 0, 0], 0x00, 0x02, 50)), { space: 'Highlight', value: '#2 · 50 %' });
+  assert.deepEqual(extendedColorSpec(extended(0x06, [16, 8, 0, 0], 0x00, 0x02, 50)), { space: 'Highlight', value: '#2 · 50 %' });
+  // COLSIZE2 0: no coverage follows (PTOCA SEC), a byte after the color number is not one.
+  assert.deepEqual(extendedColorSpec(extended(0x06, [16, 0, 0, 0], 0x00, 0x02, 50)), { space: 'Highlight', value: '#2' });
   assert.equal(extendedColorSpec(new Uint8Array(4)), null);
   assert.deepEqual(colorSpecField(null), {});
 });
@@ -72,4 +74,24 @@ test('pixel color space of images: what the picker can say about the screen colo
   // JPEG: SOI, then SOF0 with precision, height, width and the component count.
   const jpeg = (n) => new Uint8Array([0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 1, 0, 1, n, 0, 0]);
   assert.deepEqual([1, 3, 4].map((n) => imagePixelSpace(jpeg(n), 'jpeg')), ['gray', 'rgb', 'cmyk']);
+});
+
+test('every component has its own bit size, right-aligned in whole bytes (T418, external review B2)', async () => {
+  const { extendedColor } = await import('../../src/lib/ptoca/ptoca.js');
+  assert.equal(extendedColor(extended(0x01, [8, 8, 8, 0], 0xff, 0x80, 0x00)), '#ff8000');
+  assert.equal(extendedColor(extended(0x01, [5, 6, 5, 0], 0x1f, 0x20, 0x00)), '#ff8200');
+  assert.equal(extendedColor(extended(0x01, [16, 8, 16, 0], 0xff, 0xff, 0x00, 0x00, 0x00)), '#ff0000');
+  // CMYK 4 bits each, one byte per component: C full, K 0.
+  assert.equal(extendedColor(extended(0x04, [4, 4, 4, 4], 0x0f, 0, 0, 0)), '#00ffff');
+  assert.deepEqual(extendedColorSpec(extended(0x01, [5, 6, 5, 0], 0x1f, 0x20, 0x00)), { space: 'RGB', value: '31 32 0' });
+  assert.deepEqual(extendedColorSpec(extended(0x04, [4, 4, 4, 4], 0x0f, 0, 0, 0)), { space: 'CMYK', value: '100 0 0 0 %' });
+});
+
+test('CIELab colors are D50 values, adapted to sRGB (T419, external review B3)', async () => {
+  const { labToRgb } = await import('../../src/lib/ptoca/ptoca.js');
+  // The sRGB primaries in CIELab D50 (Bradford adaptation, as ICC tools give them).
+  assert.equal(labToRgb(54.29, 80.81, 69.89), '#ff0000');
+  assert.equal(labToRgb(87.82, -79.29, 80.99), '#00ff00');
+  assert.equal(labToRgb(29.57, 68.29, -112.03), '#0000ff');
+  assert.equal(labToRgb(100, 0, 0), '#ffffff');
 });

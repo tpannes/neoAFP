@@ -124,3 +124,14 @@ test('a text file is not recognized', async () => {
   assert.equal(file.kind, 'notRecognized');
   assert.equal(file.skipReason, 'notAfp');
 });
+
+test('mixed mode: structured fields between lines do not count against the line data (T421, external review B5)', async () => {
+  const { sniffFile } = await import('../../src/lib/modca/classify.js');
+  const { createBufferSource } = await import('../../src/lib/io/byte-source.js');
+  const kind = async (hex) => (await sniffFile(createBufferSource(Buffer.from(hex, 'hex'), 'probe'))).kind;
+  // " A", NOP, " B", " C" (LF-separated): one structured field among three lines.
+  assert.equal(await kind('20410a5a0008d3eeee0000000a20420a20430a'), 'unsupported:mixedMode');
+  // A NOP whose data holds line-end bytes is skipped by its length.
+  assert.equal(await kind('20410a5a0010d3eeee0000000a0a0a0a0a0a0a0a0a20420a20430a'), 'unsupported:mixedMode');
+  assert.equal(await kind('20410a20420a20430a'), 'unsupported:lineData');
+});

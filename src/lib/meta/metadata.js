@@ -26,6 +26,7 @@ import { enclosingPage, beginName, inheritedCodePage, codePageOf, BRS, BDT, BMO 
 const BOC = 0xd3a892;
 const OCD = 0xd3ee92;
 const MDR = 0xd3abc3;
+const PPO = 0xd3adc3;
 const BOG = 0xd3a8c7;
 const BRG = 0xd3a8c6;
 
@@ -257,7 +258,7 @@ export async function readFieldXmp(file, row, report) {
 }
 
 /**
- * Reads the CMR mappings of the Map Data Resource fields of a file.
+ * Reads the CMR mappings of the Map Data Resource and Preprocess Presentation Object fields of a file.
  * @param {object} file File record.
  * @returns {Promise<{row: number, name: string, processingMode: string, scope: {level: string, ref: (number|string|null)}}[]>}
  *   Mappings in file order.
@@ -266,7 +267,11 @@ async function cmrMappings(file) {
   const { index } = file;
   const out = [];
   for (let row = 0; row < index.count; row++) {
-    if (index.id[row] !== MDR) continue;
+    // Map Data Resource (triplets after the group length), and Preprocess Presentation Object
+    // (triplets after the 12-byte fixed part; a CMR is an FQN X'DE' directly followed by its
+    // X'91' descriptor, other FQNs name the object; ACMA "Color Management Resources", T426).
+    const isPpo = index.id[row] === PPO;
+    if (index.id[row] !== MDR && !isPpo) continue;
     const d = await fieldData(file, row);
     const inherited = await inheritedCodePage(file, row);
     for (let pos = 0; pos + 2 <= d.length;) {
@@ -275,18 +280,25 @@ async function cmrMappings(file) {
       let cp = inherited;
       let name = null;
       let descriptor = null;
-      for (const t of parseTriplets(d.subarray(pos + 2, pos + len))) {
+      const found = [];
+      for (const t of parseTriplets(d.subarray(pos + (isPpo ? 12 : 2), pos + len))) {
         const body = t.raw.subarray(2);
         if (t.id === 0x01 && t.decoded) cp = codePageOf(t.decoded);
-        else if (t.id === 0x02 && (body[0] === 0xde || body[0] === 0xee) && body[1] === 0x00) name = { bytes: body.subarray(2), cp: cp?.id ?? 'ebcdic-500' };
-        else if (t.id === 0x91 && body.length >= 3) descriptor = { mode: body[1], scope: body[2] };
+        else if (t.id === 0x02 && (body[0] === 0xde || body[0] === 0xee) && body[1] === 0x00) { name = { bytes: body.subarray(2), cp: cp?.id ?? 'ebcdic-500' }; continue; }
+        else if (t.id === 0x91 && body.length >= 3) {
+          if (name) found.push({ name, mode: body[1], scope: body[2] });
+          else if (!isPpo) descriptor = { mode: body[1], scope: body[2] };
+        }
+        if (isPpo) name = null;
       }
-      if (name && descriptor) {
-        await loadCodePage(name.cp);
+      // In an MDR group the descriptor may also come before the name.
+      if (!isPpo && !found.length && name && descriptor) found.push({ name, ...descriptor });
+      for (const m of found) {
+        await loadCodePage(m.name.cp);
         out.push({
-          row, name: decode(name.cp, name.bytes),
-          processingMode: PROCESSING_MODES[descriptor.mode] ?? null,
-          scope: { level: SCOPES[descriptor.scope] ?? null, ref: await scopeRef(file, row, SCOPES[descriptor.scope]) },
+          row, name: decode(m.name.cp, m.name.bytes),
+          processingMode: PROCESSING_MODES[m.mode] ?? null,
+          scope: { level: SCOPES[m.scope] ?? null, ref: await scopeRef(file, row, SCOPES[m.scope]) },
         });
       }
       pos += len;

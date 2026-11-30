@@ -134,9 +134,10 @@ test('a QR Code object: special functions, default module width, ASCII data', as
   const { items, diagnostics } = await render(barcodeObject(bsd({ type: 0x20, modifier: 0x02 }), 0x00, data, 0, special));
   assert.equal(diagnostics.length, 0);
   const b = box(items.find((i) => i.type === 'path'));
-  // Version 2 = 25 modules of 12 mils (Table 13) = 25 × 17.28 page units, from (1540, 3080).
+  // Version 2 = 25 modules of 12 mils (Table 13), each rounded to whole pels of 240 dpi (T430:
+  // 17.28 page units = 2.88 pels → 3 pels = 18 page units), from (1540, 3080).
   assert.deepEqual([b.x0, b.y0], [1540, 3080]);
-  assert.ok(Math.abs(b.x1 - b.x0 - 25 * 17.28) < 1e-6);
+  assert.ok(Math.abs(b.x1 - b.x0 - 25 * 18) < 1e-6);
   assert.equal(items.filter((i) => i.type === 'glyphRun').length, 0, '2D symbols have no HRI');
 });
 
@@ -144,7 +145,7 @@ test('a QR Code object with EBCDIC conversion from code page 500', async () => {
   const special = bytes(0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00);
   const { items } = await render(barcodeObject(bsd({ type: 0x20, modifier: 0x02, module: 10 }), 0x00, 'HELLO', 0, special));
   const b = box(items.find((i) => i.type === 'path'));
-  assert.ok(Math.abs(b.x1 - b.x0 - 21 * 14.4) < 1e-6, 'version 1, 10 mils');
+  assert.ok(Math.abs(b.x1 - b.x0 - 21 * 12) < 1e-6, 'version 1, 10 mils = 2.4 → 2 pels of 240 dpi');
 });
 
 test('a Data Matrix object: size request and rotation', async () => {
@@ -154,8 +155,8 @@ test('a Data Matrix object: size request and rotation', async () => {
   assert.equal(diagnostics.length, 0);
   const b = box(items.find((i) => i.type === 'path'));
   // 90°: 32 columns run down the page, 8 rows to the left of the area origin.
-  assert.ok(Math.abs(b.y1 - b.y0 - 32 * 28.8) < 1e-6);
-  assert.ok(Math.abs(b.x1 - b.x0 - 8 * 28.8) < 1e-6);
+  assert.ok(Math.abs(b.y1 - b.y0 - 32 * 30) < 1e-6); // 20 mils = 4.8 → 5 pels of 240 dpi
+  assert.ok(Math.abs(b.x1 - b.x0 - 8 * 30) < 1e-6);
   assert.equal(b.x1, 1440 - 200);
 });
 
@@ -164,4 +165,17 @@ test('Data Matrix data that does not fit the requested size is reported when ask
   const { items, diagnostics } = await render(barcodeObject(bsd({ type: 0x1c, modifier: 0x00 }), 0x00, 'TOO MUCH DATA FOR TEN BY TEN', 0, special));
   assert.equal(items[0].type, 'placeholder');
   assert.ok(diagnostics.some((d) => d.code === 'decodeFailed' && /EC-0F20/.test(d.params.reason)));
+});
+
+test('module widths are whole device pels, wide elements multiples of the narrow one (T430, BCOCA FAQ)', async () => {
+  const { layoutLinear } = await import('../../src/lib/bcoca/bcoca.js');
+  // FAQ example: 8 mils at 300 pels/inch = 2.4 pels → 2 pels; elements 1, 2, 3 and 2.25 modules
+  // wide → 2, 4, 6 and 4.5 → 5 pels (1 pel = 4.8 page units).
+  const sym = { width: 8.25, parts: [{ x: 0, elements: [1, 2, 3, 2.25] }], hri: [] };
+  const bsd = { moduleMils: 8, unit: 1, height: 100, color: '#000000', colorSpec: null, desiredWidth: 0, deviceResolution: 300, type: 0x01 };
+  const [path] = layoutLinear(sym, bsd, { x: 0, y: 0, noHri: true }, (x, y) => [x, y], 0, {});
+  const bars = [];
+  for (let i = 0; i < path.commands.length; i += 5) bars.push([path.commands[i][1], path.commands[i + 1][1]]);
+  // Bars are elements 1 and 3 (2 and 6 pels), the space between them 4 pels.
+  assert.deepEqual(bars.map(([a, b]) => [Math.round(a / 4.8), Math.round((b - a) / 4.8)]), [[0, 2], [6, 6]]);
 });

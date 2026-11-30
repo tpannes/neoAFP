@@ -79,6 +79,13 @@ function ccLines(head) {
   const lines = [];
   let start = 0;
   for (let i = 0; i < head.length && lines.length < 64; i++) {
+    // A structured field (mixed mode, e.g. a NOP between lines): skipped by its length, since
+    // its binary data may hold line-end bytes.
+    if (i === start && head[i] === 0x5a && i + 3 <= head.length) {
+      const end = i + 1 + ((head[i + 1] << 8) | head[i + 2]);
+      if (end <= head.length) i = end - 1;
+      continue;
+    }
     const b = head[i];
     if (b === 0x0a || b === 0x15 || b === 0x25) {
       if (i > start) lines.push(head.subarray(start, i));
@@ -86,10 +93,14 @@ function ccLines(head) {
       if (head[start] === 0x0d) start++;
     }
   }
-  if (lines.length < 3) return null;
-  const withCc = lines.filter((l) => ANSI_CC.has(l[0] === 0x0d ? l[1] : l[0])).length;
-  if (withCc / lines.length < 0.9) return null;
-  return { lines: lines.length, structuredFields: lines.filter((l) => l[0] === 0x5a).length };
+  // Structured field lines are not line data: the carriage-control share counts the other lines
+  // only (T421, Line Data Reference: NOPs and other fields may appear anywhere in mixed mode).
+  const fields = lines.filter((l) => l[0] === 0x5a).length;
+  const text = lines.filter((l) => l[0] !== 0x5a);
+  if (lines.length < 3 || text.length < 2) return null;
+  const withCc = text.filter((l) => ANSI_CC.has(l[0] === 0x0d ? l[1] : l[0])).length;
+  if (withCc / text.length < 0.9) return null;
+  return { lines: lines.length, structuredFields: fields };
 }
 
 /**

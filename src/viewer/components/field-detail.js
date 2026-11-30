@@ -133,7 +133,10 @@ export class FieldDetail extends HTMLElement {
       const table = el('table', undefined, 'param-table');
       for (const p of f.parameters) {
         const tr = el('tr');
-        tr.append(el('th', p.name), el('td', String(p.value), 'mono'));
+        const td = el('td', String(p.value), 'mono');
+        // A name for the value from a registry (e.g. the typeface of an FGID).
+        if (p.note) td.append(' ', el('span', p.note, 'param-note'));
+        tr.append(el('th', p.name), td);
         table.append(tr);
       }
       parts.push(table);

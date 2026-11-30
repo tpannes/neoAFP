@@ -90,7 +90,7 @@ test('a PDF417 object: special functions, module width and row height', async ()
   const pts = model.items.find((i) => i.type === 'path').commands.filter((c) => c[0] !== 'Z');
   const xs = pts.map((c) => c[1]);
   const ys = pts.map((c) => c[2]);
-  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 103 * 14.4) < 1e-6, '103 modules of 10 mils');
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 103 * 12) < 1e-6, '103 modules of 10 mils (2 pels of 240 dpi)');
   assert.ok(Math.abs(Math.max(...ys) - Math.min(...ys) - 5 * 60) < 1e-6, '5 rows of 60 L-units');
 });
 

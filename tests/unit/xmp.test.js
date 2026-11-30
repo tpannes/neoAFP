@@ -84,3 +84,8 @@ test('structures in arrays give their fields as "name[n]/field"', () => {
     'xmpMM:History[2]/stEvt:action=saved', 'xmpMM:History[2]/stEvt:when=2026-11-02',
   ]);
 });
+
+test('the length-coded MO name keeps a trailing "@" (T422, external review B6)', async () => {
+  assert.equal((await readMetadataObject(metadataObject('<x/>', { name: 'Kontakt@' }))).name, 'Kontakt@');
+  assert.equal((await readMetadataObject(metadataObject('<x/>', { name: 'Info' }))).format, 'XMP');
+});

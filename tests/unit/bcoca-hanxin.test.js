@@ -83,7 +83,7 @@ test('a Han Xin Code object: EBCDIC data, 12-mil modules; FNC1 data types are re
   const model = await ws.getRenderModel(id, 1);
   const pts = model.items.find((i) => i.type === 'path').commands.filter((c) => c[0] !== 'Z');
   const xs = pts.map((p) => p[1]);
-  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 23 * 12 * 1.44) < 1e-6, '23 modules of 12 mils');
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 23 * 18) < 1e-6, '23 modules of 12 mils (3 pels of 240 dpi)');
   const second = await ws.getRenderModel(id, 2);
   assert.equal(second.items[0].type, 'placeholder');
   assert.ok(ws.getDiagnostics().some((d) => /Han Xin Code with a GS1 or industry FNC1/.test(d.params?.reason ?? '')));

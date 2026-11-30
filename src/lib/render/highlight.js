@@ -23,6 +23,8 @@ export function marked(item, rows, fileId) {
   if (fileId && outer) return outer.fileId === fileId && rows.has(outer.row);
   if (fileId && item.fileId !== undefined && item.fileId !== fileId) return false;
   if (rows.has(item.sourceField) || (item.textField !== undefined && rows.has(item.textField))) return true;
+  // Text of a segmented PTX: any of its physical fields.
+  if (item.textSegments?.some(([r]) => rows.has(r))) return true;
   if (item.dataField === undefined) return false;
   // Graphics: any Graphics Data field from the one that opened the area or image to the one
   // that completed it (consecutive rows of the same object).

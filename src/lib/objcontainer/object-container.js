@@ -11,13 +11,14 @@
 
 import { collectFields, concat, fieldData, childRows } from '../modca/access.js';
 import { u, toPageUnits } from '../modca/bytes.js';
-import { decodeIOB, decodeBeginName, readCommonTriplets } from '../modca/structures.js';
+import { decodeIOB, decodeBeginName, readCommonTriplets, decodeMDR } from '../modca/structures.js';
 import { registerObjectRenderer, readObjectArea, renderContent, objectRendererFor, specifiedColor, encryptionOf, encryptedItems } from '../render/page-renderer.js';
 import { placeInArea, deviceResolution } from '../ioca/ioca.js';
 import { readTiff } from './tiff.js';
 import { isFontOid, OID_METADATA, OID_PDF_TRANSPARENT, OID_PDF_MULTIPAGE_TRANSPARENT, OID_SVG, OID_TIFF_SUBSET, OID_DIB_WINDOWS, OID_DIB_OS2, OID_PCX } from './object-types.js';
 import { isDib, isPcx, readDib, readPcx, rasterHeader } from './raster-formats.js';
-import { svgText, svgSize } from './svg.js';
+import { svgText, svgSize, svgFontFamilies, withSvgFonts } from './svg.js';
+import { readFontNames } from '../foca/opentype.js';
 import { isJpeg2000, jpeg2000Header } from './image-pdf.js';
 import { imagePixelSpace } from '../resources/color-model.js';
 import { colorSpecField } from '../render/color-spec.js';
@@ -229,6 +230,49 @@ async function renderContainerContent(r, file, row, area, source, pdfPage = 1, r
 }
 
 /**
+ * The TrueType/OpenType fonts an SVG object uses: those mapped as secondary resources by Map Data
+ * Resource fields in the container's object environment group (FQN X'DE', full font name), under
+ * their family names, and those its font-family names name directly (as full font names).
+ * @param {object} file File record.
+ * @param {number} row Row of Begin Object Container.
+ * @param {string} text SVG text.
+ * @param {(name: string) => Promise<Uint8Array|null>} fontBytes Font bytes by full name.
+ * @returns {Promise<{family: string, bytes: Uint8Array, weight: string, style: string}[]>} Fonts.
+ */
+async function svgFonts(file, row, text, fontBytes) {
+  const out = [];
+  const seen = new Set();
+  const add = (family, bytes, names) => {
+    const key = `${family}|${names?.subfamily ?? ''}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const sub = (names?.subfamily ?? '').toLowerCase();
+    out.push({ family, bytes, weight: /bold|black|heavy/.test(sub) ? 'bold' : 'normal', style: /italic|oblique/.test(sub) ? 'italic' : 'normal' });
+  };
+  const oeg = childRows(file.index, row).find((c) => file.index.id[c] === 0xd3a8c7);
+  const mapped = [];
+  if (oeg !== undefined) {
+    for (const c of childRows(file.index, oeg)) {
+      if (file.index.id[c] !== 0xd3abc3) continue;
+      for (const m of decodeMDR(await fieldData(file, c))) if (m.name) mapped.push(m.name);
+    }
+  }
+  for (const name of mapped) {
+    const bytes = await fontBytes(name);
+    if (!bytes) continue;
+    const names = readFontNames(bytes)[0];
+    add(names?.family || name, bytes, names);
+    if (names?.fullName && names.fullName !== names.family) add(names.fullName, bytes, null);
+  }
+  for (const family of svgFontFamilies(text)) {
+    if (out.some((f) => f.family === family)) continue;
+    const bytes = await fontBytes(family);
+    if (bytes) add(family, bytes, null);
+  }
+  return out;
+}
+
+/**
  * Image Resolution triplet X'9A' on the Container Data Descriptor in the container's object
  * environment group, if any.
  * @param {object} file File record.
@@ -339,17 +383,20 @@ registerObjectRenderer(IOB, renderIncludeObject);
  * @param {object} file File record.
  * @param {number} row Row of Begin Object Container.
  * @param {number} [page] TIFF image (multi-page TIFF), starting at 1.
+ * @param {((name: string) => Promise<Uint8Array|null>)|null} [fontBytes] Bytes of a TrueType/
+ *   OpenType font resource by full name (SVG objects get the fonts they use embedded).
  * @returns {Promise<object>} `{ encodedBytes, mimeType }` (JPEG/PNG/GIF) or decoded TIFF pixels.
  */
-export async function containerPixels(file, row, page = 1) {
+export async function containerPixels(file, row, page = 1, fontBytes = null) {
   const c = await readContainer(file, row);
   if (c.format === 'tiff') {
     const t = readTiff(c.bytes, page, { alpha: c.oid === OID_TIFF_SUBSET });
     return { width: t.width, height: t.height, bilevel: t.bilevel, rgba: t.rgba, tiles: t.tiles, orientation: t.orientation };
   }
   if (c.format === 'svg') {
-    const text = await svgText(c.bytes);
-    return { encodedBytes: new TextEncoder().encode(text ?? ''), mimeType: 'image/svg+xml' };
+    let text = (await svgText(c.bytes)) ?? '';
+    if (fontBytes) text = withSvgFonts(text, await svgFonts(file, row, text, fontBytes));
+    return { encodedBytes: new TextEncoder().encode(text), mimeType: 'image/svg+xml' };
   }
   if (c.format === 'dib' || c.format === 'pcx') {
     const t = c.format === 'dib' ? readDib(c.bytes) : readPcx(c.bytes);

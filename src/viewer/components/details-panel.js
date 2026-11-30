@@ -448,13 +448,18 @@ export class DetailsPanel extends HTMLElement {
 
   /**
    * Names a finishing operation.
-   * @param {{operation: string, edge: string|null, count: number}} f Operation.
-   * @returns {string} Text, e.g. "Corner staple (top), 2×".
+   * @param {{operation: string, edge: string|null, count: number, referenceSystem?: string|null,
+   *   axisOffset?: number|null, positions?: (number|null)[]}} f Operation.
+   * @returns {string} Text, e.g. "Corner staple (top), 2×, axis offset 10 mm".
    */
   #finishingText(f) {
     let text = f.operation.startsWith("X'") ? f.operation : t(`finishing.${f.operation}`);
-    if (f.edge) text += ` (${t(`finishing.edge.${f.edge}`)})`;
+    if (f.edge) text += ` (${t(`finishing.edge.${f.edge}`)}${f.referenceSystem === 'up3i' ? `, ${t('finishing.up3iSystem')}` : ''})`;
     if (f.count) text += `, ${f.count}×`;
+    // UP3i axis offset and positions: millipoints (1/72000 inch) shown in mm.
+    const mm = (v) => mmText((v / 72000) * 1440);
+    if (f.axisOffset) text += `, ${t('finishing.axisOffset', { mm: mm(f.axisOffset) })}`;
+    if (f.positions?.length) text += `, ${t('finishing.positions', { list: f.positions.map((v) => (v ? mm(v) : '–')).join(' / ') })}`;
     return text;
   }
 

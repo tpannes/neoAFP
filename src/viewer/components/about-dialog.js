@@ -17,6 +17,8 @@ import { VERSION } from '../../version.js';
 
 /** Author of neoAFP (package.json "author"). */
 const AUTHOR = 'Timo Pannes';
+/** The author's LinkedIn profile. */
+const AUTHOR_URL = 'https://www.linkedin.com/in/timo-pannes';
 /** Source code of this version (AGPL section 13). */
 const SOURCE_URL = 'https://github.com/tpannes/neoAFP';
 /** Full text of the license: the LICENSE file at the app's root (three levels above this module). */
@@ -96,9 +98,15 @@ export class AboutDialog extends HTMLElement {
     source.rel = 'noopener';
     const sourceCell = el('dd');
     sourceCell.append(source);
-    facts.append(el('dt', '', t('about.author')), el('dd', '', AUTHOR), el('dt', '', t('about.source')), sourceCell);
+    const author = el('a', '', AUTHOR);
+    author.href = AUTHOR_URL;
+    author.target = '_blank';
+    author.rel = 'noopener';
+    const authorCell = el('dd');
+    authorCell.append(author);
+    facts.append(el('dt', '', t('about.author')), authorCell, el('dt', '', t('about.source')), sourceCell);
     const ai = el('section', 'about-ai');
-    ai.append(el('h3', '', t('about.aiTitle')), el('p', '', t('about.aiText')));
+    ai.append(el('h3', '', t('about.aiTitle')), el('p', '', t('about.aiText')), el('p', '', t('about.aiReview')));
     const license = el('section', 'about-license');
     const link = el('a', '', t('about.licenseLink'));
     link.href = LICENSE_URL;

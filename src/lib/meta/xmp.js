@@ -245,16 +245,18 @@ export function parseXmp(rawText, report = () => {}) {
 }
 
 /**
- * Reads a fixed-length UTF-16BE field padded with "@" (MOCA).
+ * Reads a UTF-16BE field of a Metadata Object header.
  * @param {Uint8Array} d Bytes.
- * @param {number} at Position.
- * @param {number} n Field length in bytes.
- * @returns {string} Text without the padding.
+ * @param {number} at Offset.
+ * @param {number} n Length in bytes.
+ * @param {boolean} [padded] Fixed-width field padded with "@" (MOType, MOFormat, compression):
+ *   the padding is removed. MOName is length-coded and keeps every character (T422).
+ * @returns {string} Text.
  */
-function utf16Field(d, at, n) {
+function utf16Field(d, at, n, padded = true) {
   let s = '';
   for (let i = at; i + 1 < at + n && i + 1 < d.length; i += 2) s += String.fromCharCode((d[i] << 8) | d[i + 1]);
-  return s.replace(/@+$/, '');
+  return padded ? s.replace(/@+$/, '') : s;
 }
 
 /**
@@ -296,7 +298,7 @@ export async function readMetadataObject(d) {
   if (compression === 'GZIP') data = await inflate(data);
   else if (compression !== 'NONE') throw new Error(`metadata compression ${compression} not supported`);
   return {
-    name: utf16Field(d, 50, Math.min(nameLength, headerLength - 46)),
+    name: utf16Field(d, 50, Math.min(nameLength, headerLength - 46), false),
     type: utf16Field(d, 6, 6),
     format: utf16Field(d, 12, 8),
     compression,

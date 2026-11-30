@@ -1,0 +1,29 @@
+/**
+ * FGID typefaces (T428, external review P14): the Font Descriptor's FGID gets the family and style
+ * of the AFPC Font Typeface Registry as a note; the value stays the number.
+ */
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import '../../src/lib/modca/registry/modca-fields.js';
+import '../../src/lib/modca/registry/field-decoders.js';
+import { fieldRegistry } from '../../src/lib/modca/registry/index.js';
+import { FGID_TYPEFACES } from '../../src/lib/foca/fgid-table.js';
+
+/**
+ * Decodes a Font Descriptor with an FGID.
+ * @param {number} fgid FGID.
+ * @returns {object} The FGID parameter.
+ */
+function fgid(fgid) {
+  const d = new Uint8Array(80).fill(0x40);
+  d[78] = fgid >> 8;
+  d[79] = fgid & 0xff;
+  return fieldRegistry.lookup(0xd3a689).decode(d).parameters.find((p) => p.name === 'FGID');
+}
+
+test('registered FGIDs are named, others stay a number', () => {
+  assert.deepEqual(fgid(3), { name: 'FGID', value: 3, note: 'OCR-B (Upright, Medium, Normal)' });
+  assert.equal(fgid(0x12).note, 'Courier (Inclined, Medium, Normal)');
+  assert.deepEqual(fgid(0xfff0), { name: 'FGID', value: 0xfff0 });
+  assert.ok(FGID_TYPEFACES.size > 700);
+});

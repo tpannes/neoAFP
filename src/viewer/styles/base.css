@@ -2897,3 +2897,9 @@ resources-view > .empty-state {
 .status-bar {
   min-height: var(--status-height);
 }
+
+/* Registry name next to a parameter value (e.g. the typeface of an FGID). */
+.param-note {
+  font-family: var(--font-ui);
+  color: var(--text-muted);
+}

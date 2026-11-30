@@ -15,6 +15,7 @@
 
 import { ocaColorSpec, extendedColorSpec } from '../render/color-spec.js';
 import { u, s, orientation } from '../modca/bytes.js';
+import { colorComponents, signedComponent } from '../render/color-components.js';
 import { specTable, shortNames } from '../spec-table.js';
 
 /** Control sequence types (unchained, even values) handled here. */
@@ -97,31 +98,32 @@ function concatBytes(a, b) {
  * @returns {string|null} RGB color, or null if the color space is not supported.
  */
 export function extendedColor(d) {
-  const space = d[1];
-  const value = d.subarray(10);
-  const bits = d[6] || 8;
-  const scale = (v) => Math.round((v / (2 ** bits - 1)) * 255);
+  const { space, sizes, values, max } = colorComponents(d);
   const hex = (r, g, b) => `#${[r, g, b].map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, '0')).join('')}`;
+  // Each component with its own bit size and maximum (T418).
+  const unit = (k) => (max[k] ? values[k] / max[k] : 0);
   switch (space) {
-    case 0x01: return hex(scale(value[0]), scale(value[1]), scale(value[2])); // RGB
+    case 0x01: return hex(unit(0) * 255, unit(1) * 255, unit(2) * 255); // RGB
     case 0x04: { // CMYK
-      const [c, m, y, k] = [0, 1, 2, 3].map((i) => value[i] / 255);
+      const [c, m, y, k] = [0, 1, 2, 3].map(unit);
       return hex(255 * (1 - c) * (1 - k), 255 * (1 - m) * (1 - k), 255 * (1 - y) * (1 - k));
     }
     case 0x06: { // highlight: simulated with black at the given coverage, plus shading (MO:DCA "Highlight Color Space")
-      const coverage = d[7] === 8 && value.length > 2 ? Math.min(100, value[2]) : 100;
-      const shading = d[7] === 8 && d[8] === 8 && value.length > 3 ? value[3] : d[7] === 0 && d[8] === 8 && value.length > 2 ? value[2] : 0;
+      const coverage = sizes[1] === 8 ? Math.min(100, values[1]) : 100;
+      const shading = sizes[2] === 8 ? values[2] : 0;
       const gray = 255 * (1 - Math.min(100, coverage + shading) / 100);
       return hex(gray, gray, gray);
     }
-    case 0x08: return labToRgb(value[0] * 100 / 255, s(value, 1, 1), s(value, 2, 1)); // CIELab
-    case 0x40: return NAMED_COLORS[u(value, 0, 2)] ?? '#000000'; // standard OCA
+    case 0x08: return labToRgb(unit(0) * 100, signedComponent(values[1], sizes[1]), signedComponent(values[2], sizes[2])); // CIELab
+    case 0x40: return NAMED_COLORS[values[0] & 0xffff] ?? '#000000'; // standard OCA
     default: return null;
   }
 }
 
 /**
- * Converts CIELab (D65) to RGB.
+ * Converts CIELab to RGB. The architecture's CIELab colors (PTOCA SEC, GOCA GSPCOL, MO:DCA
+ * Color Specification) are relative to D50 (CIE 15-2); sRGB is a D65 space, so the XYZ values
+ * are adapted with the Bradford transform before the sRGB matrix (T419).
  * @param {number} l Lightness 0–100.
  * @param {number} a a* value.
  * @param {number} b b* value.
@@ -132,7 +134,12 @@ export function labToRgb(l, a, b) {
   const fx = fy + a / 500;
   const fz = fy - b / 200;
   const f = (t) => (t ** 3 > 0.008856 ? t ** 3 : (t - 16 / 116) / 7.787);
-  const [x, y, z] = [0.95047 * f(fx), 1 * f(fy), 1.08883 * f(fz)];
+  // XYZ relative to the D50 white point.
+  const [x50, y50, z50] = [0.96422 * f(fx), 1 * f(fy), 0.82521 * f(fz)];
+  // Bradford chromatic adaptation D50 → D65.
+  const x = 0.9555766 * x50 - 0.0230393 * y50 + 0.0631636 * z50;
+  const y = -0.0282895 * x50 + 1.0099416 * y50 + 0.0210077 * z50;
+  const z = 0.0122982 * x50 - 0.020483 * y50 + 1.3299098 * z50;
   const lin = [3.2406 * x - 1.5372 * y - 0.4986 * z, -0.9689 * x + 1.8758 * y + 0.0415 * z, 0.0557 * x - 0.204 * y + 1.057 * z];
   const gamma = (c) => 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
   return `#${lin.map((c) => Math.round(Math.max(0, Math.min(255, gamma(c)))).toString(16).padStart(2, '0')).join('')}`;

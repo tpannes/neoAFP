@@ -67,3 +67,27 @@ test('presentation space: X\'9C\', else the SVG size, else the page', async () =
   const page = await svgItem('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"/>');
   assert.deepEqual([page.item.rect.width, page.item.rect.height], [11906, 16838]);
 });
+
+test('SVG fonts: families are found and AFP font resources are embedded (T425, external review P02)', async () => {
+  const { svgFontFamilies, withSvgFonts } = await import('../../src/lib/objcontainer/svg.js');
+  const { containerPixels } = await import('../../src/lib/objcontainer/object-container.js');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text font-family="Corporate Sans, sans-serif">A</text><text style="font-family: \'Head Line\'; fill: red">B</text></svg>';
+  assert.deepEqual(svgFontFamilies(svg), ['Corporate Sans', 'Head Line']);
+  const out = withSvgFonts(svg, [{ family: 'Corporate Sans', bytes: Uint8Array.of(1, 2, 3) }]);
+  assert.match(out, /^<svg[^>]*><style>@font-face\{font-family:"Corporate Sans";src:url\(data:font\/ttf;base64,AQID\)/);
+  // A container whose OEG maps a font by full name (MDR, FQN X'DE'), and an SVG naming another.
+  const fqn = triplet(0x02, 0xde, 0x00, ...ebcdic('MAPPED FONT'));
+  const mdr = field('D3ABC3', bytes(uint(2 + fqn.length, 2), fqn));
+  const name = ebcdic('SVG00002', 8);
+  const container = bytes(field(ID.BOC, bytes(name, SVG_OID)), group('D3A8C7', 'OEG00001', mdr), field(ID.OCD, enc(svg)), field(ID.EOC, name));
+  const ws = createWorkspace();
+  const [f] = await ws.addFiles([createBufferSource(documentOf('SVGDOC', group(ID.BPG, 'PAGE0001', environmentGroup(), container)), 'svg.afp')], 'file');
+  const file = ws.getFileRecord(f.id);
+  const row = [...Array(file.index.count).keys()].find((r) => file.index.id[r] === 0xd3a892);
+  const asked = [];
+  const px = await containerPixels(file, row, 1, async (n) => { asked.push(n); return n === 'MAPPED FONT' || n === 'Corporate Sans' ? Uint8Array.of(9) : null; });
+  const text = new TextDecoder().decode(px.encodedBytes);
+  assert.deepEqual(asked, ['MAPPED FONT', 'Corporate Sans', 'Head Line']);
+  assert.match(text, /font-family:"MAPPED FONT"/);
+  assert.match(text, /font-family:"Corporate Sans"/);
+});

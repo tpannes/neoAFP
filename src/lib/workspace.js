@@ -614,7 +614,16 @@ export class Workspace {
     const file = this.getFileRecord(fileId);
     const row = Number(rowText);
     if (file.index?.id[row] === BEGIN_IM_IMAGE) return imImagePixels(file, row);
-    if (file.index?.id[row] === BEGIN_OBJECT_CONTAINER) return containerPixels(file, row, Number(pageText) || 1);
+    if (file.index?.id[row] === BEGIN_OBJECT_CONTAINER) {
+      // SVG objects get their TrueType/OpenType fonts from the resources (T425).
+      const fontBytes = async (name) => {
+        const entry = await this.catalog.lookup('truetypeFont', name, { documentFileId: file.id });
+        if (!entry) return null;
+        if (!this.resourceCache.has(entry.id)) this.resourceCache.set(entry.id, fontBytesOf(this.getFileRecord(entry.fileId), entry));
+        return this.resourceCache.get(entry.id);
+      };
+      return containerPixels(file, row, Number(pageText) || 1, fontBytes);
+    }
     if (file.index?.id[row] === BEGIN_IMAGE_OBJECT) {
       const image = await readIocaImage(file, row);
       return { width: image.width, height: image.height, tiles: image.parts };
@@ -1251,10 +1260,14 @@ export class Workspace {
       for (const t of bytes) {
         let found = false;
         items.forEach((item, i) => {
-          if (item.type !== 'glyphRun' || item.textField !== t.row || !item.at) return;
+          if (item.type !== 'glyphRun' || !item.at) return;
+          // Byte positions count in the PTX field's data; in a segmented PTX in the joined data.
+          const seg = item.textSegments?.find(([r]) => r === t.row);
+          if (!seg && item.textField !== t.row) return;
+          const off = seg ? seg[1] : 0;
           let first = -1;
           let last = -1;
-          item.at.forEach((at, c) => { if (at >= t.start && at < t.end) { if (first < 0) first = c; last = c; } });
+          item.at.forEach((at, c) => { if (at >= t.start + off && at < t.end + off) { if (first < 0) first = c; last = c; } });
           if (first >= 0) { runs.push([i, first, last + 1]); found = true; }
         });
         // No characters found (e.g. the range holds only controls): mark the whole field.

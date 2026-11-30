@@ -89,7 +89,7 @@ test('a GS1 DataBar object: 10-mil default module, 33X height, HRI below', async
   const pts = model.items.find((i) => i.type === 'path').commands.filter((x) => x[0] !== 'Z');
   const xs = pts.map((p) => p[1]);
   const ys = pts.map((p) => p[2]);
-  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 95 * 14.4) < 1e-6, 'bars from module 1 to the end of module 95 of 96');
-  assert.ok(Math.abs(Math.max(...ys) - Math.min(...ys) - 33 * 14.4) < 1e-6, '33 module widths high');
+  assert.ok(Math.abs(Math.max(...xs) - Math.min(...xs) - 95 * 12) < 1e-6, 'bars from module 1 to the end of module 95 of 96 (10 mils = 2 pels of 240 dpi)');
+  assert.ok(Math.abs(Math.max(...ys) - Math.min(...ys) - 33 * 12) < 1e-6, '33 module widths high');
   assert.equal(model.items.find((i) => i.type === 'glyphRun').text, '(01)20012345678909');
 });
