@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>neoAFP in Numbers</title>
+<style>
+  /* One reading column like a printed job report; sections separated by rules, figures in tables with bars drawn to scale. */
+  :root {
+    --bg: #f6f7f9;
+    --paper: #ffffff;
+    --fg: #17202c;
+    --muted: #5b6778;
+    --rule: #dde2ea;
+    --accent: #1f5fd6;
+    --accent-soft: #e4ecfb;
+    --bar: #1f5fd6;
+    --bar-2: #8aa7de;
+    --good: #1d7a4a;
+    --good-soft: #e1f2e8;
+    --display: "IBM Plex Sans Condensed", "Avenir Next Condensed", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+    --body: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f141b; --paper: #161d27; --fg: #e6eaf0; --muted: #9aa6b6; --rule: #2a3442;
+      --accent: #7aa5ff; --accent-soft: #1d2a40; --bar: #7aa5ff; --bar-2: #3f5a8c;
+      --good: #6fd19c; --good-soft: #173326; color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f141b; --paper: #161d27; --fg: #e6eaf0; --muted: #9aa6b6; --rule: #2a3442;
+    --accent: #7aa5ff; --accent-soft: #1d2a40; --bar: #7aa5ff; --bar-2: #3f5a8c;
+    --good: #6fd19c; --good-soft: #173326; color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font-family: var(--body);
+    font-size: 15px;
+    line-height: 1.55;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    padding-block: 40px 56px;
+  }
+  .sheet {
+    max-width: 860px;
+    margin: 0 auto;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    border-radius: 6px;
+    padding: clamp(20px, 5vw, 48px);
+    display: grid;
+    gap: 40px;
+  }
+  header { display: grid; gap: 14px; }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  h1 {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: clamp(34px, 6vw, 52px);
+    line-height: 1.05;
+    margin: 0;
+    text-wrap: balance;
+  }
+  h1 span { color: var(--accent); }
+  .lead { margin: 0; font-size: 17px; }
+  p { text-wrap: pretty; }
+  .lead + p { margin: 0; color: var(--muted); }
+
+  .scope {
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 12px 16px;
+    border-radius: 0 4px 4px 0;
+    margin: 0;
+  }
+
+  .keyfigures {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-top: 1px solid var(--rule);
+    border-bottom: 1px solid var(--rule);
+  }
+  .keyfigures div { padding: 16px 12px 14px 0; display: grid; gap: 2px; min-width: 0; align-content: start; }
+  .keyfigures div + div { padding-left: 16px; border-left: 1px solid var(--rule); }
+  .keyfigures b {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: clamp(24px, 4vw, 32px);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+  }
+  .keyfigures small { color: var(--muted); font-size: 13px; }
+  .keyfigures .real b { color: var(--good); }
+
+  section { display: grid; gap: 14px; }
+  h2 {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: 24px;
+    margin: 0;
+    padding-top: 4px;
+    border-top: 2px solid var(--fg);
+    text-wrap: balance;
+  }
+  section > p { margin: 0; }
+  .note { color: var(--muted); font-size: 13.5px; }
+
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--rule); vertical-align: middle; }
+  th { font-weight: 600; font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+  td.num, th.num { text-align: right; font-family: var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.was { color: var(--muted); }
+  tr.total td { font-weight: 600; border-bottom: 2px solid var(--fg); }
+  td.bar { width: 30%; min-width: 120px; padding-left: 12px; }
+  .track { height: 10px; background: var(--accent-soft); border-radius: 2px; overflow: hidden; }
+  .fill { height: 100%; background: var(--bar); border-radius: 2px; }
+  .fill.light { background: var(--bar-2); }
+  code { font-family: var(--mono); font-size: 0.92em; }
+
+  .compare { display: grid; gap: 10px; }
+  .compare-row { display: grid; grid-template-columns: 14ch minmax(0, 1fr) 11ch; gap: 12px; align-items: center; }
+  .compare-row span:first-child { color: var(--muted); font-size: 14px; }
+  .compare-row span:last-child { font-family: var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+  .compare .track { height: 18px; }
+
+  .actual {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 24px;
+    align-items: center;
+    padding: 20px 24px;
+    border: 1px solid var(--good);
+    background: var(--good-soft);
+    border-radius: 6px;
+  }
+  .actual b {
+    font-family: var(--display);
+    font-weight: 600;
+    font-size: clamp(30px, 5vw, 38px);
+    color: var(--good);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    padding-right: 24px;
+    border-right: 1px solid var(--good);
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+  }
+  .actual p { margin: 0; }
+
+  a { color: var(--accent); text-underline-offset: 2px; }
+  footer { color: var(--muted); font-size: 13px; border-top: 1px solid var(--rule); padding-top: 14px; display: grid; gap: 6px; }
+  footer p { margin: 0; }
+
+  @media (max-width: 640px) {
+    .keyfigures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .keyfigures div:nth-child(3) { padding-left: 0; border-left: 0; }
+    .keyfigures div:nth-child(n+3) { border-top: 1px solid var(--rule); }
+    td.bar { display: none; }
+    .compare-row { grid-template-columns: 11ch minmax(0, 1fr) 10ch; }
+    .actual { grid-template-columns: minmax(0, 1fr); }
+    .actual b { padding-right: 0; border-right: 0; }
+  }
+</style>
+</head>
+<body>
+<main class="sheet">
+  <header>
+    <div class="eyebrow">Project statistics · Version 1.0 · As of 30 November 2026</div>
+    <h1>neoAFP <span>in Numbers</span></h1>
+    <p class="lead">neoAFP is a viewer for AFP print data (MO:DCA) that runs entirely in the browser. It shows pages as they come out of the printer, with text, fonts, images, graphics and more than 20 bar code types, and lets you inspect every structured field, with its triplets and raw data, down to the byte.</p>
+    <p>It also has a resource explorer, tables of TLEs and NOPs, full-text search, page export, AFP Tagging structure and metadata (XMP, including GZIP- and EXI-compressed Metadata Objects), in eight languages. All files are processed on your own device. neoAFP was developed 100% by AI: every line of code, the tests, the translations into eight languages and the documentation were written by Claude Opus 5.5 in Claude Code. The human part was the direction: requirements, decisions and reviews. This page sums up the size of the result and the effort behind it.</p>
+  </header>
+
+  <p class="scope"><strong>Scope:</strong> the figures cover the development of neoAFP up to version 1.0. The token counts are the tokens used to build it, from the first session on 4 November 2026 to commit <code>4a85007</code> on 30 November 2026: a little under one month (26 days).</p>
+
+  <div class="keyfigures" aria-label="Key figures">
+    <div><b>27,405</b><small>lines of own code</small></div>
+    <div><b>66,186</b><small>lines including tests</small></div>
+    <div><b>26 days</b><small>of development, 4–30 Nov. 2026</small></div>
+    <div class="real"><b>€21.42</b><small>actual cost: one month of Claude Pro</small></div>
+  </div>
+
+  <section>
+    <h2>What it actually cost</h2>
+    <div class="actual">
+      <b>€21.42</b>
+      <p>That is exactly what developing neoAFP up to version 1.0 cost: €18.00 plus VAT, the price of one month of the Claude Pro subscription. No API charges were incurred: all sessions ran under the subscription.</p>
+    </div>
+    <p>The figures further down show what the same usage would have cost at Claude API list prices: <strong>$900.62</strong>. They describe the amount of work, not the bill.</p>
+  </section>
+
+  <section>
+    <h2>How it was built</h2>
+    <p>neoAFP was built with spec-driven development, using GitHub’s <a href="https://github.com/github/spec-kit" rel="noopener">Spec Kit</a>. Before any code was written, a specification described what the viewer must do, in user stories, functional requirements and measurable success criteria, under a short project constitution. Spec Kit turned it into a technical plan (research, data model, contracts) and a numbered task list, which Claude then worked through task by task. Findings from the reviews against the AFP references came back as new tasks, so the specification stayed the single record of what neoAFP does and why.</p>
+  </section>
+
+  <section>
+    <h2>Lines of code</h2>
+    <p>All files in the repository at commit <code>4a85007</code> are counted. “Code” means without comments and blank lines. pdf.js is bundled third-party code and is not part of the project’s own figures.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Area</th><th class="num">Files</th><th class="num">Lines</th><th class="num">Code</th><th class="num">Code 29 Nov.</th><th class="bar" aria-hidden="true"></th></tr></thead>
+        <tbody>
+          <tr><td>Own code (<code>src/</code>, <code>index.html</code>)</td><td class="num">160</td><td class="num">41,817</td><td class="num">27,405</td><td class="num was">25,386</td><td class="bar"><div class="track"><div class="fill" style="width:100%"></div></div></td></tr>
+          <tr><td>Tests</td><td class="num">151</td><td class="num">18,125</td><td class="num">14,817</td><td class="num was">14,006</td><td class="bar"><div class="track"><div class="fill" style="width:43.34%"></div></div></td></tr>
+          <tr><td>Translations (8 languages)</td><td class="num">9</td><td class="num">5,092</td><td class="num">5,092</td><td class="num was">5,020</td><td class="bar"><div class="track"><div class="fill" style="width:12.18%"></div></div></td></tr>
+          <tr><td>Generated tables (code pages, GCGID)</td><td class="num">29</td><td class="num">1,152</td><td class="num">937</td><td class="num was">937</td><td class="bar"><div class="track"><div class="fill" style="width:2.75%"></div></div></td></tr>
+          <tr class="total"><td>Total own project</td><td class="num">349</td><td class="num">66,186</td><td class="num">48,251</td><td class="num was">45,349</td><td class="bar"></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Bars: total lines per area, relative to the own code. About 34% of the own code is comments and blank lines.</p>
+  </section>
+
+  <section>
+    <h2>Size</h2>
+    <p>Most of what is published is the eight public sample documents in the repository.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Scope</th><th class="num">MB</th><th class="num">29 Nov.</th><th class="bar" aria-hidden="true"></th></tr></thead>
+        <tbody>
+          <tr><td>Everything that is published</td><td class="num">56.31</td><td class="num was">56.21</td><td class="bar"><div class="track"><div class="fill" style="width:100%"></div></div></td></tr>
+          <tr><td>of which sample files (<code>samples/</code>)</td><td class="num">46.24</td><td class="num was">46.24</td><td class="bar"><div class="track"><div class="fill light" style="width:82.12%"></div></div></td></tr>
+          <tr><td>of which pdf.js</td><td class="num">5.74</td><td class="num was">5.74</td><td class="bar"><div class="track"><div class="fill light" style="width:10.19%"></div></div></td></tr>
+          <tr><td>without sample files and pdf.js</td><td class="num">4.33</td><td class="num was">4.23</td><td class="bar"><div class="track"><div class="fill" style="width:7.69%"></div></div></td></tr>
+          <tr><td>the app only (<code>src/</code>, <code>index.html</code>)</td><td class="num">3.00</td><td class="num was">2.88</td><td class="bar"><div class="track"><div class="fill" style="width:5.33%"></div></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section>
+    <h2>Tokens used for development</h2>
+    <p>The sum of all sessions of the project from 4 to 30 November 2026: three main sessions with Claude Opus 5.5 and seven subagents with Claude Haiku 5.5.</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Token type</th><th class="num">Opus 5.5</th><th class="num">Haiku 5.5</th></tr></thead>
+        <tbody>
+          <tr><td>Requests</td><td class="num">6,385</td><td class="num">29</td></tr>
+          <tr><td>Input (uncached)</td><td class="num">13,880</td><td class="num">62</td></tr>
+          <tr><td>Output</td><td class="num">6,193,281</td><td class="num">24,205</td></tr>
+          <tr><td>of which thinking</td><td class="num">1,703,391</td><td class="num">9,087</td></tr>
+          <tr><td>Cache writes</td><td class="num">31,507,829</td><td class="num">345,395</td></tr>
+          <tr><td>Cache reads</td><td class="num">2,622,882,217</td><td class="num">460,052</td></tr>
+          <tr class="total"><td>All tokens</td><td class="num" colspan="2">2,661,426,921</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Over 98% of all tokens are cache reads: each request reads the conversation so far from the cache instead of processing it again.</p>
+  </section>
+
+  <section>
+    <h2>Equivalent API cost</h2>
+    <p>What the same usage would have cost at Claude API list prices. This was not paid: the development ran under the Claude Pro subscription (see above).</p>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Item</th><th class="num">$ / M tokens</th><th class="num">Cost</th><th class="bar" aria-hidden="true"></th></tr></thead>
+        <tbody>
+          <tr><td>Opus 5.5 · cache reads</td><td class="num">0.20</td><td class="num">$524.58</td><td class="bar"><div class="track"><div class="fill" style="width:100%"></div></div></td></tr>
+          <tr><td>Opus 5.5 · cache writes (1 h)</td><td class="num">8.00</td><td class="num">$252.06</td><td class="bar"><div class="track"><div class="fill" style="width:48.05%"></div></div></td></tr>
+          <tr><td>Opus 5.5 · output</td><td class="num">20.00</td><td class="num">$123.87</td><td class="bar"><div class="track"><div class="fill" style="width:23.61%"></div></div></td></tr>
+          <tr><td>Opus 5.5 · input</td><td class="num">4.00</td><td class="num">$0.06</td><td class="bar"><div class="track"><div class="fill" style="width:0.01%"></div></div></td></tr>
+          <tr><td>Haiku 5.5 · all items</td><td class="num">0.01–0.50</td><td class="num">$0.06</td><td class="bar"><div class="track"><div class="fill" style="width:0.01%"></div></div></td></tr>
+          <tr class="total"><td>Total</td><td class="num"></td><td class="num">$900.62</td><td class="bar"></td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="compare" aria-label="Equivalent API cost with and without prompt caching">
+      <div class="compare-row"><span>Without caching</span><div class="track"><div class="fill light" style="width:100%"></div></div><span>$10,741.57</span></div>
+      <div class="compare-row"><span>With caching</span><div class="track"><div class="fill" style="width:8.38%"></div></div><span>$900.62</span></div>
+    </div>
+    <p class="note">Without prompt caching the same requests would have come to about $10,742 at list prices; caching saves about 92%.</p>
+  </section>
+
+  <footer>
+    <p>neoAFP is developed by <a href="https://www.linkedin.com/in/timo-pannes" rel="noopener">Timo Pannes</a>.</p>
+    <p>Sources: files at commit 4a85007, version 1.0.0 (lines and size); Claude Code session logs from 4 November 2026 up to that commit on 30 November 2026 (tokens); Claude API price list (equivalent cost).</p>
+  </footer>
+</main>
+</body>
+</html>

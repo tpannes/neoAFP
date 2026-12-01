@@ -4,6 +4,8 @@ A modern, web-based viewer for AFP (Advanced Function Presentation, MO:DCA) docu
 resources: AFP files, page segments, overlays and fonts. Everything runs in the browser; files
 never leave your device — there is no server component, no upload and no request to other sites.
 
+**Open neoAFP in your browser: [neoafp.com](https://neoafp.com)**
+
 ![neoAFP start screen: the welcome page with the drop area and the feature list, page thumbnails on the left and the details panel on the right](docs/screenshots/neoAFP%20Startscreen.jpeg)
 
 ## How neoAFP was built
@@ -27,6 +29,9 @@ with vibe coding, this has the following advantages:
   published AFP references, not from what the code happens to do.
 - **Scope under control.** What is in, what is out and what is blocked is decided in the spec,
   not discovered halfway through the code.
+
+How much code was written, how many tokens it took and what it cost up to version 1.0:
+[neoAFP in Numbers](https://tpannes.github.io/neoAFP/docs/neoAFP%20in%20Numbers.html).
 
 ## Features
 
@@ -62,6 +67,10 @@ with vibe coding, this has the following advantages:
 - **Work with index values and comments.** TLEs appear as a table with one row per page group
   and one column per index name; NOPs as a list with their page, encoding and text. Sort,
   filter, hide columns or ISIS Papyrus tagging records, and export both as JSON or CSV.
+- **Read the metadata.** XMP properties of Metadata Objects (uncompressed, GZIP- or
+  EXI-compressed) and of embedded images and PDFs, and the document structure of AFP Tagging
+  (headings, paragraphs, tables, figures with their alternate text), with each tagged element
+  shown on the page.
 - **Explore resources.** The Resource Explorer shows every font, overlay, page segment, image,
   form definition and color profile of the open files as previews or as a list. Filter by type,
   content, size, resolution, font or encoding, look at character sets and code page tables, see
@@ -77,21 +86,21 @@ with vibe coding, this has the following advantages:
 
 | Area | Supported |
 |---|---|
-| Data stream | MO:DCA-P documents and resource files (with or without record separators); inline and external resource groups; resources found by file name or by the name in their Begin field, by resolution (240/300/600 dpi copies) |
-| Text | PTOCA presentation text (also overstrike); raster, Type 1 and CID-keyed font character sets; TrueType/OpenType fonts as files or embedded in object containers; EBCDIC (Latin, Japanese, Simplified Chinese), ASCII/ANSI and Unicode code pages |
-| Images | IOCA (uncompressed, IBM MMR, RL4, G3 MH/MR, G4 MMR, TIFF algorithm 2, TIFF LZW (also with predictor), TIFF PackBits, JPEG, JBIG2; tiles, transparency masks, color spaces), IM images, JPEG, JPEG 2000, PNG, GIF and TIFF in object containers |
+| Data stream | MO:DCA-P documents and resource files (with or without record separators); inline and external resource groups; resources found by file name or by the name in their Begin field, by resolution (240/300/600 dpi copies); encrypted objects and text are not decoded but shown with their alternate (outline, icon, alternate text) |
+| Text | PTOCA presentation text (also overstrike); raster, Type 1 and CID-keyed font character sets; TrueType/OpenType fonts as files or embedded in object containers, with vertical writing, font linking and glyph runs (glyph IDs drawn from the font outlines); EBCDIC (Latin, Japanese, Simplified Chinese), ASCII/ANSI and Unicode code pages |
+| Images | IOCA (uncompressed, IBM MMR, RL4, G3 MH/MR, G4 MMR, TIFF algorithm 2, TIFF LZW (also with predictor), TIFF PackBits, JPEG, JBIG2; tiles, transparency masks, color spaces), IM images, JPEG, JPEG 2000, PNG, GIF, TIFF, DIB (BMP) and PCX in object containers |
 | Graphics | GOCA for AFP (lines with line types, ends and joins, boxes, arcs, curves, areas with fill patterns, custom patterns, linear and radial gradients and boundary lines, markers, character strings in AFP fonts with angle and direction, images) |
 | Bar codes | BCOCA: Code 39, Code 93, Code 128 (with GS1 HRI), Codabar, MSI, Industrial/Matrix/Interleaved 2-of-5, UPC/EAN with supplements, POSTNET/PLANET, RM4SCC/KIX, Intelligent Mail, Japan Post, Australia Post, Royal Mail Mailmark, GS1 DataBar (all variants), Data Matrix, QR Code (also with image), PDF417 (also Macro PDF417), MaxiCode, Aztec, Han Xin |
-| Embedded objects | PDF pages (pdf.js, bundled; it also decodes the JPEG 2000 and JBIG2 images), images and fonts in object containers |
+| Embedded objects | PDF pages (pdf.js, bundled; it also decodes the JPEG 2000 and JBIG2 images), SVG graphics (AFPC SVG Subset, also gzip-compressed), images and fonts in object containers |
 | Print control | Form definitions (medium maps, duplex, N-up, medium overlays, copies, bins, media types) |
-| Metadata | TLE, NOP; XMP (Metadata Objects and XMP embedded in JPEG, PNG, TIFF, PDF), Color Management Resources and ICC profiles are read by the library |
+| Metadata | TLE, NOP; XMP (Metadata Objects, uncompressed, GZIP- or EXI-compressed, and XMP embedded in JPEG, PNG, TIFF, PDF); AFP Tagging document structure; Color Management Resources and ICC profiles are read by the library |
 
 ## Known gaps
 
 | Gap | Reason |
 |---|---|
 | Line data, mixed-mode data and page definitions | **Out of scope.** They are not part of MO:DCA: they are defined in IBM's line data reference, and page definitions are usually built with PPFA. Such files are listed as not supported. |
-| Object containers other than PDF, JPEG, JPEG 2000, PNG, GIF, TIFF and TrueType/OpenType fonts (e.g. EPS, PCL) | **Out of scope.** Each would need a full PostScript or PCL interpreter in the browser. |
+| Object containers other than PDF, JPEG, JPEG 2000, PNG, GIF, TIFF, DIB, PCX, SVG and TrueType/OpenType fonts (e.g. EPS, PCL) | **Out of scope.** Each would need a full PostScript or PCL interpreter in the browser. |
 | Further copies of a copy group, N-up partition origins, Include Page between pages | **Out of scope.** neoAFP shows each sheet once as the document lays it out; it does not simulate a print run with repeated copies or inserted pages. N-up page positions are taken as positions on the sheet, and an Include Page between pages is reported. |
 | Mixing rules, conditional page overlays and links (Link Logical Element) | **Out of scope.** They depend on the printer or on interaction outside a static page view; the viewer draws objects in order over each other and shows the fields in the structure view. |
 | Retired Color Attribute Table fields and line-data page definition fields are shown raw in the structure view | **Out of scope.** The Color Attribute Table is retired in MO:DCA, and page definitions belong to line data (see above). |
@@ -99,22 +108,10 @@ with vibe coding, this has the following advantages:
 | IOCA OS/2 Image Support color compression (X'0B') | **Spec not available.** It is based on an early, unpublished draft of JPEG that differs from the JPEG standard, so browsers cannot decode it either. |
 | Royal Mail RED TAG bar codes | **Spec not available.** BCOCA only lists the data fields and the symbol size; Royal Mail never published the bar encoding, and the symbology is deprecated. |
 | TIFF LZW with predictor for bilevel images | **Not defined.** The predictor works on 8-bit samples; the IOCA and TIFF specifications do not say how it applies to 1-bit images (libtiff refuses them as well). |
+| IOCA nColor images, image subsampling (e.g. YCbCr) and Include Tile | **Not yet implemented.** Rarely used IOCA features that neoAFP does not draw yet. |
+| EXI-compressed metadata written with an XML schema | **Schema not in the file.** Such a stream can only be read with the schema it was encoded with, which the AFP file does not carry; schema-less EXI is decoded. The Metadata Object is listed with its header. |
 | JBIG2 in tiled IOCA images and JBIG2 files in random-access organization | **No samples.** Single JBIG2 images are drawn; these rarer forms would need extra handling that could not be tested against real files. |
-| PTOCA glyph runs for complex scripts | **Browser limit, no samples.** The glyph runs give glyph IDs of a TrueType/OpenType font, but the browser draws fonts by character, not by glyph ID; this would need an own outline renderer. |
 | Color management resources and ICC profiles (also as stand-alone files) are not applied to colors | **Design decision.** They are listed as resources with their details; colors are shown as defined in the document, so the view does not depend on profile handling. |
-
-## Requirements
-
-- A current desktop browser (Chrome, Edge, Firefox or Safari)
-- Node.js 24 or newer (LTS), only for running the tests
-- Any static file server (ES modules and workers do not load from `file://`)
-
-## Run the viewer
-
-```sh
-python3 -m http.server 8000     # any static file server works
-# then open http://localhost:8000/
-```
 
 ## Sample files
 
@@ -133,32 +130,6 @@ the window.
 | `neoAFP-Ode-an-die-Freude.afp` | Sheet music of Beethoven's "Ode an die Freude" with lyrics; all notation drawn as GOCA vector graphics |
 
 The fonts embedded in the samples and their licenses are listed in `THIRD-PARTY-NOTICES.md`.
-
-## Run the tests
-
-```sh
-node --test tests/
-```
-
-The tests in the repository use only synthetic files built by the tests themselves. Tests for
-your own AFP documents can stay outside the repository: put them in a folder `tests/` next to
-your documents and name that folder's parent in the environment variable `AFP_SAMPLES`
-(e.g. `AFP_SAMPLES=~/afp-samples node --test tests/`). Every `*.test.js` there is then run too
-(see `tests/conformance/local-tests.test.js`), and reference expectations in
-`tests/reference/<name>/expected.json` are checked like the synthetic fixtures (see
-`tests/conformance/fixtures.js`).
-
-## Adding a language
-
-1. Copy `src/viewer/locales/en.json` to `src/viewer/locales/<tag>.json` (a BCP 47 tag, e.g. `pt`).
-2. Set `meta.tag`, `meta.name` (the language's own name, shown in the language menu) and
-   `meta.direction` (`ltr` or `rtl`), and translate every value in `messages`. Keep every
-   `{placeholder}` exactly as in English; numbers are formatted for the language automatically.
-3. Add the tag to `languages` in `src/viewer/locales/index.json`.
-4. Run `node --test tests/unit/locales.test.js`: it fails for missing texts or different
-   placeholders.
-5. If the language needs particular fonts, add a `:lang(<tag>)` font stack in
-   `src/viewer/styles/base.css` (see Japanese and Simplified Chinese there).
 
 ## Third-party code
 
