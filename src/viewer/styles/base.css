@@ -48,7 +48,7 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme="light"]) {
     --bg: #12151a;
     --surface: #1b1f26;
     --surface-alt: #242a33;
@@ -81,6 +81,46 @@
     --xml-comment: #9aa3af;
     --xml-pi: #c4b5fd;
   }
+}
+
+/* Theme chosen with the theme button (theme.js): it wins over the system setting. */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #12151a;
+  --surface: #1b1f26;
+  --surface-alt: #242a33;
+  --tile-preview: #20252d;
+  --shine: rgba(255, 255, 255, 0.75);
+  --border: #333a45;
+  --text: #e6e9ee;
+  --text-muted: #9aa3af;
+  --accent: #60a5fa;
+  --accent-strong: #93c5fd;
+  --accent-text: #0b1220;
+  --accent-soft: #1c2c47;
+  --accent-soft-strong: #23385c;
+  --warning: #f59e0b;
+  --warning-soft: #2c2312;
+  --warning-icon: #facc15;
+  --error: #f87171;
+  --info: #60a5fa;
+  --safe: #4ade80;
+  --safe-soft: #15291d;
+  --selection: #1e3a66;
+  --drop-border: #2f4a75;
+  --page-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.5), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --xml-tag: #93c5fd;
+  --xml-attr: #fdba74;
+  --xml-value: #86efac;
+  --xml-entity: #fbbf24;
+  --xml-comment: #9aa3af;
+  --xml-pi: #c4b5fd;
+}
+
+:root[data-theme="light"] {
+  color-scheme: light;
 }
 
 * {
@@ -2186,9 +2226,15 @@ language-menu {
    switch and the language button (whose flag is lower than an icon with text). */
 .topbar-group button,
 .topbar > .screen-switch,
-.topbar .language-button {
+.topbar .language-button,
+.topbar > .theme-toggle {
   box-sizing: border-box;
   height: 30px;
+}
+
+.topbar > .theme-toggle {
+  width: 30px;
+  padding: 0;
 }
 
 .language-button .caret {

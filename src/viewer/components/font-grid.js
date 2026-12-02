@@ -15,6 +15,7 @@
  * advance (outlines) or bitmap width (raster).
  */
 
+import { onThemeChange } from '../theme.js';
 import './virtual-list.js';
 import { t, onLanguageChange } from '../i18n/i18n.js';
 import { GlyphCache, outlineOf } from '../render/glyph-cache.js';
@@ -57,9 +58,10 @@ export class FontGrid extends HTMLElement {
     this.list.style.setProperty('--row-height', `${CELL + 8}px`);
     this.#layout();
     new ResizeObserver(() => this.#layout()).observe(this);
-    // Glyphs are drawn in the theme's text color: draw them again when the theme changes.
-    this.themeQuery ??= window.matchMedia('(prefers-color-scheme: dark)');
-    this.themeQuery.onchange = () => { this.list.refresh(); this.big.querySelector('canvas') && this.#closeEnlarged(); };
+    // Glyphs are drawn in the theme's text color: draw them again when the theme changes
+    // (system setting or the theme button).
+    this.offTheme?.();
+    this.offTheme = onThemeChange(() => { this.list.refresh(); this.big.querySelector('canvas') && this.#closeEnlarged(); });
   }
 
   /**

@@ -4,6 +4,8 @@
  * inner SVG markup of one icon.
  */
 
+import { onThemeChange } from './theme.js';
+
 const ICONS = {
   // Toolbar
   open: '<path d="M14 3v5h5"/><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M12 11v6M9 14l3-3 3 3"/>',
@@ -60,6 +62,9 @@ const ICONS = {
   sizeLarger: '<path d="M8 6h6l3 3v9H8z"/><path d="M3 3l3 3M21 3l-3 3M3 21l3-3M21 21l-3-3"/>',
   notApplicable: '<circle cx="12" cy="12" r="8"/><path d="M6.5 6.5l11 11"/>',
   fileCsv: '<path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/><rect x="8" y="11" width="8" height="7" rx=".5"/><path d="M8 14.5h8M12 11v7"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4"/>',
+  moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
+  themeSystem: '<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="currentColor"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
   // Three like rows held by a brace: like items grouped (structure tree).
   groupItems: '<path d="M4 6h9M4 12h9M4 18h9"/><path d="M17 4.5c1.4 0 2 .7 2 2V10l1.8 2-1.8 2v3.5c0 1.3-.6 2-2 2"/>',
@@ -204,7 +209,13 @@ export function brandLogo(className) {
   const picture = document.createElement('picture');
   const dark = document.createElement('source');
   dark.srcset = url('neoafp-logo-dark.svg');
-  dark.media = '(prefers-color-scheme: dark)';
+  // The dark logo follows the theme in effect: the system setting, or the theme button's choice.
+  const follow = () => {
+    const theme = document.documentElement.dataset.theme;
+    dark.media = theme === 'dark' ? 'all' : theme === 'light' ? 'not all' : '(prefers-color-scheme: dark)';
+  };
+  follow();
+  onThemeChange(follow);
   const img = document.createElement('img');
   img.className = className;
   img.src = url('neoafp-logo.svg');

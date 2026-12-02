@@ -631,6 +631,10 @@
     "nopBrowser.col.offset": "Offset",
     "nopBrowser.col.page": "Page",
     "nopBrowser.col.codePage": "Encoding",
-    "nopBrowser.col.text": "Text"
+    "nopBrowser.col.text": "Text",
+    "theme.label": "Theme: {current}. Click for {next}.",
+    "theme.system": "System",
+    "theme.light": "Light",
+    "theme.dark": "Dark"
   }
 }

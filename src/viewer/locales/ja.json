@@ -631,6 +631,10 @@
     "nopBrowser.col.offset": "オフセット",
     "nopBrowser.col.page": "ページ",
     "nopBrowser.col.codePage": "エンコーディング",
-    "nopBrowser.col.text": "テキスト"
+    "nopBrowser.col.text": "テキスト",
+    "theme.label": "テーマ: {current}。クリックで {next} に切り替え。",
+    "theme.system": "システム",
+    "theme.light": "ライト",
+    "theme.dark": "ダーク"
   }
 }

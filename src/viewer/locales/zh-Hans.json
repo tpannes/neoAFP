@@ -631,6 +631,10 @@
     "nopBrowser.col.offset": "偏移量",
     "nopBrowser.col.page": "页面",
     "nopBrowser.col.codePage": "编码",
-    "nopBrowser.col.text": "文字"
+    "nopBrowser.col.text": "文字",
+    "theme.label": "主题：{current}。单击切换为{next}。",
+    "theme.system": "系统",
+    "theme.light": "浅色",
+    "theme.dark": "深色"
   }
 }

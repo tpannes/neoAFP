@@ -18,8 +18,9 @@ import './language-menu.js';
 import './about-dialog.js';
 import { t, applyTranslations, availableLanguages, setLanguage, currentLanguage, onLanguageChange } from '../i18n/i18n.js';
 import { pickFiles, enableDrop } from '../file-open.js';
-import { iconButton, brandLogo } from '../icons.js';
+import { icon, iconButton, brandLogo } from '../icons.js';
 import { VERSION } from '../../version.js';
+import { storedTheme, nextTheme, setTheme, onThemeChange } from '../theme.js';
 
 /**
  * Creates an element with optional class, text key and attributes.
@@ -67,6 +68,7 @@ export class AppShell extends HTMLElement {
     client.on('error', ({ message }) => this.#setStatusKey('error.workerFailed', { message }));
     onLanguageChange(() => {
       this.#updateLogButton();
+      this.#updateThemeButton();
       if (this.statusKey) this.#setStatusKey(...this.statusKey);
     });
   }
@@ -92,7 +94,11 @@ export class AppShell extends HTMLElement {
     openFolder.dataset.i18nAttr = 'title:toolbar.openFolder,aria-label:toolbar.openFolder';
     const opens = el('div', { className: 'topbar-group' });
     opens.append(open, openFolder);
-    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer, this.languageMenu);
+    // Theme button right of the language menu: cycles through system, light and dark.
+    this.themeButton = el('button', { className: 'theme-toggle', attrs: { type: 'button' } });
+    this.themeButton.addEventListener('click', () => setTheme(nextTheme()));
+    onThemeChange(() => this.#updateThemeButton());
+    bar.append(brand, this.screenItems, el('span', { className: 'spacer' }), opens, this.toResources, this.toViewer, this.languageMenu, this.themeButton);
 
     const workspace = el('div', { className: 'workspace' });
     this.main = el('main', { className: 'main-area' });
@@ -122,6 +128,21 @@ export class AppShell extends HTMLElement {
     applyTranslations(this);
     this.#updateLogButton();
     this.#updateBar();
+    this.#updateThemeButton();
+  }
+
+  /**
+   * Shows the chosen theme on its button (half circle: system, sun: light, moon: dark); the
+   * tooltip names it and the one a click switches to.
+   */
+  #updateThemeButton() {
+    const name = (theme) => t(`theme.${theme ?? 'system'}`);
+    const theme = storedTheme();
+    this.themeButton.replaceChildren(icon({ light: 'sun', dark: 'moon' }[theme] ?? 'themeSystem'));
+    const label = t('theme.label', { current: name(theme), next: name(nextTheme(theme)) });
+    // Translated again on a language change (the label has two parts, so no data-i18n-attr).
+    this.themeButton.title = label;
+    this.themeButton.setAttribute('aria-label', label);
   }
 
   /**
