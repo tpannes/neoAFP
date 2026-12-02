@@ -101,6 +101,22 @@ export class ResourceFilters extends HTMLElement {
     nameBox.className = 'search-box';
     nameBox.append(icon('search'), this.nameInput);
     this.append(nameBox, this.menus, reset, this.count);
+    // Only one dropdown is open at a time; a click anywhere else (a resource, another control)
+    // or Escape closes it. 'toggle' does not bubble, so it is caught on the way down.
+    this.menus.addEventListener('toggle', (e) => {
+      if (e.target.open) this.#closeMenus(e.target);
+    }, true);
+    document.addEventListener('pointerdown', (e) => {
+      const open = this.menus.querySelector('details[open]');
+      if (open && !open.contains(e.target)) this.#closeMenus();
+    });
+    this.addEventListener('keydown', (e) => {
+      const open = this.menus.querySelector('details[open]');
+      if (e.key !== 'Escape' || !open) return;
+      this.#closeMenus();
+      open.querySelector('summary').focus();
+      e.preventDefault();
+    });
     this.#renderMenus();
     onLanguageChange(() => { this.#renderMenus(); this.showCount(this.shown, this.total); });
   }
@@ -173,6 +189,15 @@ export class ResourceFilters extends HTMLElement {
       details.append(summary, box);
       return details;
     }));
+  }
+
+  /**
+   * Closes the open dropdowns.
+   * @param {HTMLDetailsElement} [except] A dropdown to leave open.
+   * @returns {void}
+   */
+  #closeMenus(except = null) {
+    for (const d of this.menus.querySelectorAll('details[open]')) if (d !== except) d.open = false;
   }
 
   /** Stores the filter and announces the change. */

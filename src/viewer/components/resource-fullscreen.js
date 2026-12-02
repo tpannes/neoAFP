@@ -178,9 +178,18 @@ export class ResourceFullscreen extends HTMLElement {
     this.picker.leave();
     this.canvas = null;
     this.frame = null;
+    this.model = null;
+    // Until this resource's picture is there, nothing of the one shown before stays visible
+    // (while files still load, its model may wait behind other work).
+    const loading = document.createElement('div');
+    loading.className = 'empty-state';
+    loading.textContent = t('details.loading');
+    this.stage.replaceChildren(loading);
+    for (const b of [...this.zoomButtons, this.pickButton, this.pngButton, this.tiffButton]) b.disabled = true;
     // Form definitions show every medium map in their own view instead of one picture.
-    this.model = r.hasPreview && r.type !== 'formDefinition' ? await this.thumbs.model(r.id, 'high') : null;
+    const model = r.hasPreview && r.type !== 'formDefinition' ? await this.thumbs.model(r.id, 'high') : null;
     if (this.resource !== r) return;
+    this.model = model;
     this.#renderMeta(r);
     const parts = [];
     if (this.model) {

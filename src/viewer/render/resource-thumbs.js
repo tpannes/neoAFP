@@ -62,6 +62,9 @@ export function fileSizeText(bytes) {
   return t('resource.megabytes', { value: f(bytes / 1024 / 1024) });
 }
 
+/** Order of request priorities (lower is more urgent). */
+const RANK = { high: 0, normal: 1, low: 2 };
+
 /**
  * Draws and caches preview images of resources.
  */
@@ -76,7 +79,7 @@ export class ResourceThumbs {
     this.renderer = renderer;
     /** @type {Map<string, Promise<HTMLCanvasElement|null>>} */
     this.cache = new Map();
-    /** @type {Map<string, Promise<object|null>>} resource id → render model */
+    /** @type {Map<string, {priority: string, done: boolean, promise: Promise<object|null>}>} resource id → render model */
     this.models = new Map();
   }
 
@@ -87,10 +90,18 @@ export class ResourceThumbs {
    * @returns {Promise<object|null>} Model, or null.
    */
   model(id, priority = 'low') {
-    if (!this.models.has(id)) {
-      this.models.set(id, this.client.request({ method: 'getResourceRenderModel', args: [id], priority }).catch(() => null));
+    const known = this.models.get(id);
+    // A request that still waits at lower priority (a thumbnail behind many others) does not
+    // keep the large preview waiting: it asks again at the higher priority.
+    if (!known || (!known.done && RANK[priority] < RANK[known.priority])) {
+      const entry = { priority, done: false, promise: null };
+      entry.promise = this.client.request({ method: 'getResourceRenderModel', args: [id], priority })
+        .catch(() => null)
+        .then((model) => { entry.done = true; return model; });
+      this.models.set(id, entry);
+      return entry.promise;
     }
-    return this.models.get(id);
+    return known.promise;
   }
 
   /**
