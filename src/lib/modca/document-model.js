@@ -20,7 +20,7 @@ import { childRows, fieldData } from './access.js';
 import { ebcdicName, u, s, orientation, toPageUnits } from './bytes.js';
 import { decodePGD, decodeMCF1, decodeMCF2, decodeInclude, decodeIOB } from './structures.js';
 import { documentRows, beginDisplayName } from './index-target.js';
-import { isContinuation } from '../meta/owner.js';
+import { isContinuation, segmentedData } from '../meta/owner.js';
 
 const ID = {
   BDT: 0xd3a8a8, BNG: 0xd3a8ad, BPG: 0xd3a8af, BAG: 0xd3a8c9, PGD: 0xd3a6af, MCF1: 0xd3b18a, MCF2: 0xd3ab8a,
@@ -127,7 +127,8 @@ export async function readDocument(file) {
     if (id === ID.BPG && pageNumber.has(row)) pagesSeen++;
     // Medium maps the documents invoke, not ones of documents kept as resources (report on 2.0.5
     // finding 13).
-    else if (id === ID.IMM && !inResourceGroup(index, row)) invocations.push({ name: ebcdicName(await fieldData(file, row)), fieldIndex: row, beforePage: pagesSeen + 1 });
+    // A later segment of a segmented IMM is part of the first one (code review on 2.0.7 F-09).
+    else if (id === ID.IMM && !inResourceGroup(index, row) && !isContinuation(index, row)) invocations.push({ name: ebcdicName(await fieldData(file, row)), fieldIndex: row, beforePage: pagesSeen + 1 });
     else if (id === ID.BRG && !inlineResourceGroup) {
       const resources = [];
       for (const r of childRows(index, row)) {
@@ -214,17 +215,18 @@ export async function readPage(file, number, helpers) {
   for (const r of children) {
     const id = index.id[r];
     // A later segment is part of the field before it (code review on 2.0.6 finding 09).
-    if ((id === ID.TLE || id === ID.NOP || id === ID.IPS || id === ID.IPO) && isContinuation(index, r)) continue;
+    if ((id === ID.TLE || id === ID.NOP || id === ID.IPS || id === ID.IPO || id === ID.IOB) && isContinuation(index, r)) continue;
     if (id === ID.TLE) page.tles.push({ fieldIndex: r });
     else if (id === ID.NOP) page.nops.push({ fieldIndex: r });
     else if (id === ID.IPS || id === ID.IPO) {
-      const inc = decodeInclude(await fieldData(file, r), id === ID.IPS ? 14 : 16);
+      const inc = decodeInclude(await segmentedData(file, r), id === ID.IPS ? 14 : 16);
       const entry = { name: inc.name, x: inc.x * kx, y: inc.y * ky, fieldIndex: r };
       if (id === ID.IPO) page.includedOverlays.push({ ...entry, rotation: inc.rotation });
       else page.includedSegments.push(entry);
       await missing(id === ID.IPO ? 'overlay' : 'pageSegment', inc.name);
     } else if (id === ID.IOB) {
-      const iob = decodeIOB(await fieldData(file, r));
+      // With all segments (code review on 2.0.7 F-09).
+      const iob = decodeIOB(await segmentedData(file, r));
       const [kind, type] = IOB_TYPES[iob.objectType] ?? ['unsupported', 'objectContainer'];
       const fx = iob.units ? toPageUnits(iob.units.xBase, iob.units.xUnits) : kx;
       const fy = iob.units ? toPageUnits(iob.units.yBase, iob.units.yUnits) : ky;

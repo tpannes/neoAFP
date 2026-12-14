@@ -333,7 +333,24 @@ async function describeContent(r, file, row) {
     }
     const format = containerFormat(info.head, info.oid);
     r._format = format;
-    const icc = info.head.length >= 132 ? parseIccProfile(info.head.length >= info.length ? info.head : (await readContainer(file, row)).bytes) : null;
+    // An ICC profile may be split into small data fields: its header (132 bytes) is then joined
+    // from the first ones before the whole profile is read (code review on 2.0.7 F-10).
+    let head = info.head;
+    if (head.length < 132 && info.length >= 132 && format === 'other') {
+      const parts = [];
+      let n = 0;
+      for (const r of childRows(file.index, row)) {
+        if (file.index.id[r] !== OCD || n >= 132) continue;
+        const d = await fieldData(file, r);
+        parts.push(d);
+        n += d.length;
+      }
+      head = new Uint8Array(n);
+      let at = 0;
+      for (const d of parts) { head.set(d, at); at += d.length; }
+    }
+    const icc = head.length >= 132 && parseIccProfile(head)
+      ? parseIccProfile(info.head.length >= info.length ? info.head : (await readContainer(file, row)).bytes) : null;
     if (format === 'other' && icc) {
       r.type = 'iccProfile';
       r.encoding = icc.colorSpace;

@@ -36,7 +36,8 @@ export function decodePTD(d, format) {
 }
 
 /**
- * Text decoders for the CCSIDs of names that are not EBCDIC (code review on 2.0.6 finding 04):
+ * Text decoders for the CCSIDs (or CPGIDs) of names that are not EBCDIC (code review on 2.0.6
+ * finding 04):
  * Unicode (UTF-16BE 1200, 13488, 17584; UTF-16LE 1202; UTF-8 1208) and ASCII-based ones
  * (367 US-ASCII, 819 ISO 8859-1, 1252 and 5348 Windows Latin-1).
  */
@@ -73,8 +74,10 @@ export function readCommonTriplets(d) {
   for (const { id, body } of triplets(d)) {
     switch (id) {
       case 0x01:
-        if (u(body, 0, 2) === 0) ccsid = u(body, 2, 2);
-        else out.cpgid = u(body, 2, 2);
+        // CCSID form, or GCSGID and CPGID: names follow the code page either way (code review on
+        // 2.0.7 F-08).
+        ccsid = u(body, 2, 2);
+        if (u(body, 0, 2) !== 0) out.cpgid = ccsid;
         break;
       case 0x02: out.names[body[0]] = body[0] === 0xbe ? u(body, 2, body.length - 2) : fqnName(body, ccsid); break;
       case 0x04: out.mappingOption = body[0]; break;
@@ -120,7 +123,7 @@ export function fontLinks(d, tripletStart = 10) {
   let ccsid = 500;
   let base = null;
   for (const { id, body } of triplets(d, tripletStart)) {
-    if (id === 0x01 && u(body, 0, 2) === 0) ccsid = u(body, 2, 2);
+    if (id === 0x01) ccsid = u(body, 2, 2);
     if (id !== 0x02) continue;
     if (body[0] === 0x01 || body[0] === 0x6e) {
       base = fqnName(body, ccsid).toUpperCase();
