@@ -534,7 +534,7 @@ export async function renderContent(r, file, groupRow, env, origin, depth = 0) {
         // Include Page in page state (T280): the included page becomes part of this page.
         if (depth > 4) continue;
         const ipg = decodeIncludePage(await fieldData(file, row));
-        const pageRow = await findIncludedPage(file, ipg);
+        const pageRow = await findIncludedPage(file, ipg, row);
         if (pageRow === null) {
           r.missing('page', ipg.document ? `${ipg.document}/${ipg.name}` : ipg.name, file);
           items.push({ type: 'placeholder', rect: { x: origin.x, y: origin.y, width: 1440, height: 720 }, reason: 'missingResource', resourceName: ipg.name, resourceType: 'page', sourceField: row, fileId: file.id });

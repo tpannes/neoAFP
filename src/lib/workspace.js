@@ -760,7 +760,10 @@ export class Workspace {
         let pendingImm = false;
         for (let row = 0; row < index.count; row++) {
           const id = index.id[row];
-          if (id === 0xd3abcc) {
+          // Not an IMM of a document kept in a resource group (TLE test report on 2.0.5 f. 13).
+          let inResources = false;
+          if (id === 0xd3abcc) for (let p = index.parent[row]; p >= 0 && !inResources; p = index.parent[p]) inResources = index.id[p] === 0xd3a8c6;
+          if (id === 0xd3abcc && !inResources) {
             current = ebcdicName(await fieldData(file, row));
             pendingImm = true;
           } else if (row === index.pages[nextPage]) {

@@ -19,7 +19,8 @@
 import { childRows, fieldData } from './access.js';
 import { ebcdicName, u, s, orientation, toPageUnits } from './bytes.js';
 import { decodePGD, decodeMCF1, decodeMCF2, decodeInclude, decodeIOB } from './structures.js';
-import { documentRows } from './index-target.js';
+import { documentRows, beginDisplayName } from './index-target.js';
+import { isContinuation } from '../meta/owner.js';
 
 const ID = {
   BDT: 0xd3a8a8, BNG: 0xd3a8ad, BPG: 0xd3a8af, BAG: 0xd3a8c9, PGD: 0xd3a6af, MCF1: 0xd3b18a, MCF2: 0xd3ab8a,
@@ -51,6 +52,28 @@ export const DEFAULT_PAGE = Object.freeze({ widthUnits: 12240, heightUnits: 1584
 const rangeOf = (index, row) => [row, index.end[row] >= 0 ? index.end[row] : row];
 
 /**
+ * The name a Begin field goes by: its replacing name (FQN X'01', from all its segments, in its
+ * code page), else its token (TLE test report on 2.0.5 findings 11, 13).
+ * @param {object} file File record.
+ * @param {number} row Begin row.
+ * @returns {Promise<string>} Name.
+ */
+async function nameOf(file, row) {
+  return (await beginDisplayName(file, row)) ?? ebcdicName(await fieldData(file, row));
+}
+
+/**
+ * Tells whether a field lies in a resource group (resources kept in the file, not its documents).
+ * @param {object} index Field index.
+ * @param {number} row Row.
+ * @returns {boolean} True if it does.
+ */
+function inResourceGroup(index, row) {
+  for (let p = index.parent[row]; p >= 0; p = index.parent[p]) if (index.id[p] === ID.BRG) return true;
+  return false;
+}
+
+/**
  * Reads the page groups below a parent, nested.
  * @param {object} file File record.
  * @param {number} parent Parent row.
@@ -61,15 +84,17 @@ async function pageGroups(file, parent, pageNumber) {
   const { index } = file;
   const out = [];
   for (const row of childRows(index, parent)) {
-    if (index.id[row] !== ID.BNG) continue;
+    // A later segment of a segmented field is part of the field before it (TLE test report on
+    // 2.0.5 finding 11).
+    if (index.id[row] !== ID.BNG || isContinuation(index, row)) continue;
     const [from, to] = rangeOf(index, row);
     const numbers = [...pageNumber].filter(([r]) => r > from && r < to).map(([, n]) => n);
     out.push({
-      name: ebcdicName(await fieldData(file, row)),
+      name: await nameOf(file, row),
       fieldRange: [from, to],
       startPage: numbers.length ? Math.min(...numbers) : null,
       endPage: numbers.length ? Math.max(...numbers) : null,
-      tles: childRows(index, row).filter((r) => index.id[r] === ID.TLE).map((r) => ({ fieldIndex: r })),
+      tles: childRows(index, row).filter((r) => index.id[r] === ID.TLE && !isContinuation(index, r)).map((r) => ({ fieldIndex: r })),
       children: await pageGroups(file, row, pageNumber),
     });
   }
@@ -91,7 +116,7 @@ export async function readDocument(file) {
   // list of every row (code review F-19, test report 8 finding 19).
   const bdt = documentRows(file)[0];
   let name = '';
-  if (bdt !== undefined) name = ebcdicName(await fieldData(file, bdt));
+  if (bdt !== undefined) name = await nameOf(file, bdt);
   const groups = [];
   let inlineResourceGroup = null;
   const invocations = [];
@@ -100,7 +125,9 @@ export async function readDocument(file) {
     const id = index.id[row];
     // Pages of the file's page sequence only (not in resource groups, not later segments).
     if (id === ID.BPG && pageNumber.has(row)) pagesSeen++;
-    else if (id === ID.IMM) invocations.push({ name: ebcdicName(await fieldData(file, row)), fieldIndex: row, beforePage: pagesSeen + 1 });
+    // Medium maps the documents invoke, not ones of documents kept as resources (report on 2.0.5
+    // finding 13).
+    else if (id === ID.IMM && !inResourceGroup(index, row)) invocations.push({ name: ebcdicName(await fieldData(file, row)), fieldIndex: row, beforePage: pagesSeen + 1 });
     else if (id === ID.BRG && !inlineResourceGroup) {
       const resources = [];
       for (const r of childRows(index, row)) {
@@ -109,7 +136,8 @@ export async function readDocument(file) {
       inlineResourceGroup = { fieldRange: rangeOf(index, row), resources };
     }
   }
-  for (const top of [-1, ...(bdt !== undefined ? [bdt] : [])]) groups.push(...await pageGroups(file, top, pageNumber));
+  // The page groups of every document of the file, as its pages (report on 2.0.5 finding 12).
+  for (const top of [-1, ...documentRows(file)]) groups.push(...await pageGroups(file, top, pageNumber));
   return {
     fileId: file.id,
     name,

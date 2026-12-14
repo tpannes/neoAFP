@@ -350,12 +350,13 @@ export function tileSetColor(body) {
  */
 export function iddBilevelColor(idd) {
   let found = null;
-  for (let pos = 9; idd && pos + 2 <= idd.length; pos += 2 + idd[pos + 1]) {
-    const body = idd.subarray(pos + 2, pos + 2 + idd[pos + 1]);
-    if (idd[pos] === 0xf6 && body.length >= 4) {
+  // The fields as selfDefiningFields reads them: long X'FE' codes have a two-byte length (code
+  // review on 2.0.5 F-15).
+  for (const { code, body } of idd ? selfDefiningFields(idd.subarray(9)) : []) {
+    if (code === 0xf6 && body.length >= 4) {
       const v = u(body, 2, 2);
       if (NAMED_COLORS[v]) found = { color: NAMED_COLORS[v], spec: ocaColorSpec(v) };
-    } else if (idd[pos] === 0xf4 && body.length >= 11) {
+    } else if (code === 0xf4 && body.length >= 11) {
       const color = extendedColor(body);
       if (color) found = { color, spec: extendedColorSpec(body) };
     }
