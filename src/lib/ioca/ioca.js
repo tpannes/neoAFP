@@ -28,6 +28,7 @@ import { decodeRl4 } from './decoders/rl4.js';
 import { toRgba } from './color.js';
 import { registerObjectRenderer, readObjectArea } from '../render/page-renderer.js';
 import { jbig2Embedded, jbig2PageSize } from '../objcontainer/image-pdf.js';
+import { jpegSegments, isFrameMarker } from '../objcontainer/jpeg-markers.js';
 import { iocaPixelSpace } from '../resources/color-model.js';
 import { NAMED_COLORS, extendedColor } from '../ptoca/ptoca.js';
 import { ocaColorSpec, extendedColorSpec, colorSpecField } from '../render/color-spec.js';
@@ -581,13 +582,8 @@ export function fillUnknownSizes(image) {
  * @returns {{width: number, height: number}|null} Size, or null without a frame header.
  */
 function jpegFrameSize(d) {
-  for (let pos = 2; pos + 8 < d.length;) {
-    if (d[pos] !== 0xff) { pos++; continue; }
-    const marker = d[pos + 1];
-    if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) return { width: u(d, pos + 7, 2), height: u(d, pos + 5, 2) };
-    pos += 2 + u(d, pos + 2, 2);
-  }
-  return null;
+  const frame = jpegSegments(d).find((s) => isFrameMarker(s.marker) && s.data.length >= 5);
+  return frame ? { width: u(frame.data, 3, 2), height: u(frame.data, 1, 2) } : null;
 }
 
 /**

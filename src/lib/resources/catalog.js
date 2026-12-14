@@ -47,6 +47,7 @@ import { sourceText, FONT_TYPES_ORDER } from './filter.js';
 import { OID_CMR, OID_METADATA } from '../objcontainer/object-types.js';
 import { lookupField } from '../modca/registry/index.js';
 import { readCodedFont } from '../foca/coded-font.js';
+import { logicalData } from '../meta/owner.js';
 
 /**
  * Content kinds of overlays and page segments by the short name of the field that holds them
@@ -110,7 +111,7 @@ function inResourceGroup(index, row) {
 async function containerInfo(file, row) {
   const { index } = file;
   const ocd = childRows(index, row).filter((r) => index.id[r] === OCD);
-  const begin = decodeBeginName(await fieldData(file, row), 8);
+  const begin = decodeBeginName(await logicalData(file, row), 8);
   return {
     head: ocd.length ? await fieldData(file, ocd[0]) : new Uint8Array(0),
     length: ocd.reduce((n, r) => n + index.dataLength[r], 0),

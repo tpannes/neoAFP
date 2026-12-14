@@ -29,6 +29,7 @@ import { iocaColorModel, imageColorModel } from '../resources/color-model.js';
 import { containerFormat } from '../objcontainer/object-container.js';
 import { readCodedFont } from '../foca/coded-font.js';
 import { readCodePage } from '../foca/code-page.js';
+import { logicalData, isContinuation } from './owner.js';
 
 const ID = {
   BPG: 0xd3a8af, BAG: 0xd3a8c9, PGD: 0xd3a6af, MCF1: 0xd3b18a, MCF2: 0xd3ab8a, MDR: 0xd3abc3, IPS: 0xd3af5f,
@@ -201,7 +202,8 @@ async function scan(file, from, to, found, isDocument) {
         break;
       case ID.IPS:
       case ID.IPO: {
-        const { name } = decodeInclude(await read(row));
+        if (isContinuation(index, row)) break;
+        const { name } = decodeInclude(await read(row), id === ID.IPS ? 14 : 16);
         const type = id === ID.IPO ? 'overlay' : 'pageSegment';
         if (name) found.includes.set(`${type}:${name}`, { type, name });
         break;
@@ -246,7 +248,8 @@ async function scan(file, from, to, found, isDocument) {
         break;
       }
       case ID.BOC:
-        containerOid.set(row, decodeBeginName(await read(row), 8).oid);
+        // With all segments of a segmented Begin (code review on 2.0.6 finding 01).
+        if (!isContinuation(index, row)) containerOid.set(row, decodeBeginName(await logicalData(file, row, read), 8).oid);
         break;
       case ID.OCD: {
         const parent = index.parent[row];

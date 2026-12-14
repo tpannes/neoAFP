@@ -35,7 +35,7 @@ import { loadCodePage, decode, ccsidOfId } from '../codepages/index.js';
 import { structuredField, triplet, join, TooLongError, MAX_FIELD_LENGTH } from './fields.js';
 import { TLE_OWNER_TYPES } from '../meta/tle.js';
 import { DEFAULT_CODE_PAGE } from '../meta/hex.js';
-import { codePageWithin, codePageOf, inheritedCodePage, outsideCharacterSet } from '../meta/owner.js';
+import { codePageWithin, codePageOf, inheritedCodePage, outsideCharacterSet, logicalData } from '../meta/owner.js';
 import { lastSegment, firstSegment } from '../modca/field-index.js';
 import { isWellFormed } from '../codepages/well-formed.js';
 import { decodeBeginName } from '../modca/structures.js';
@@ -396,10 +396,12 @@ async function insertionRow(ctx, row) {
     if (bag !== undefined && index.end[bag] < 0) throw new NotAllowedError('the page\'s environment group has no end', 'openEnvironment');
     if (bag !== undefined) {
       // After the environment group and the Metadata Objects that directly follow it: they must
-      // come right after it, or receivers ignore them (MO:DCA Figure 27, note 13; F-02).
+      // come right after it, or receivers ignore them (MO:DCA Figure 27, note 13; F-02). A
+      // segmented Begin Object Container is read with all its segments: its object
+      // classification may be in a later one (code review on 2.0.6 finding 01).
       let at = index.end[bag];
       while (at + 1 < index.count && index.parent[at + 1] === owner && index.id[at + 1] === BOC && index.end[at + 1] >= 0
-        && decodeBeginName(await fieldData(ctx.file, at + 1), 8).oid === OID_METADATA) at = index.end[at + 1];
+        && decodeBeginName(await logicalData(ctx.file, at + 1), 8).oid === OID_METADATA) at = index.end[at + 1];
       return at;
     }
   }

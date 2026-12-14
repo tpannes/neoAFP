@@ -32,7 +32,8 @@ export function decodeIncludePage(d) {
   for (let i = 0; i + 1 < triplets.length;) {
     const tl = triplets[i];
     if (tl < 2) break;
-    if (triplets[i + 1] === 0x5a && tl >= 8 && triplets[i + 2] === 0xaf) offset = u(triplets, i + 4, 4);
+    // The 12-byte form adds ObjOffHi, the high 32 bits (code review on 2.0.6 finding 07).
+    if (triplets[i + 1] === 0x5a && tl >= 8 && triplets[i + 2] === 0xaf) offset = (tl >= 12 ? u(triplets, i + 8, 4) * 2 ** 32 : 0) + u(triplets, i + 4, 4);
     i += tl;
   }
   return { name: t.names[0x01] ?? ebcdicName(d, 0, 8), document: t.names[0x83] ?? null, offset };

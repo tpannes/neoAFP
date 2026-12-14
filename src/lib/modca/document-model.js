@@ -184,7 +184,9 @@ export async function readPage(file, number, helpers) {
   const perInch = (base, units) => (base === 1 ? units / 10 * 2.54 : units / 10);
   const page = {
     number,
-    name: ebcdicName(await fieldData(file, row)),
+    // The name the page goes by: FQN X'01' in its code page, else the token (code review on
+    // 2.0.6 finding 09).
+    name: await nameOf(file, row),
     fieldRange: rangeOf(index, row),
     widthUnits: env.width,
     heightUnits: env.height,
@@ -211,10 +213,12 @@ export async function readPage(file, number, helpers) {
   }
   for (const r of children) {
     const id = index.id[r];
+    // A later segment is part of the field before it (code review on 2.0.6 finding 09).
+    if ((id === ID.TLE || id === ID.NOP || id === ID.IPS || id === ID.IPO) && isContinuation(index, r)) continue;
     if (id === ID.TLE) page.tles.push({ fieldIndex: r });
     else if (id === ID.NOP) page.nops.push({ fieldIndex: r });
     else if (id === ID.IPS || id === ID.IPO) {
-      const inc = decodeInclude(await fieldData(file, r));
+      const inc = decodeInclude(await fieldData(file, r), id === ID.IPS ? 14 : 16);
       const entry = { name: inc.name, x: inc.x * kx, y: inc.y * ky, fieldIndex: r };
       if (id === ID.IPO) page.includedOverlays.push({ ...entry, rotation: inc.rotation });
       else page.includedSegments.push(entry);
