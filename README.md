@@ -11,7 +11,7 @@ never leave your device — there is no server component, no upload and no reque
 
 **Open neoAFP in your browser: [neoafp.com](https://neoafp.com)**
 
-![neoAFP start screen: the welcome page with the drop area and the feature list, page thumbnails on the left and the details panel on the right](docs/screenshots/startscreen.jpg)
+![neoAFP start screen: the welcome page with the drop area and the feature list, page thumbnails on the left and the details panel on the right](assets/screenshots/startscreen.jpg)
 
 ## How neoAFP was built
 
@@ -122,31 +122,31 @@ invented sample data.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/pages-duplex.webp"><img src="docs/screenshots/pages-duplex.webp" alt="The Pages view with an electricity bill: front and back of the first sheet side by side, page thumbnails on the left, the Details panel with documents, pages, form definition and print job on the right"></a>
+      <a href="assets/screenshots/pages-duplex.webp"><img src="assets/screenshots/pages-duplex.webp" alt="The Pages view with an electricity bill: front and back of the first sheet side by side, page thumbnails on the left, the Details panel with documents, pages, form definition and print job on the right"></a>
       <br><b>Pages as they will be printed.</b> Duplex sheets show front and back side by side, with thumbnails on the left and the facts about the file on the right.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/pages-n-up.webp"><img src="docs/screenshots/pages-n-up.webp" alt="A wall calendar printed 2-up: the cover and January on one landscape sheet, and the Page tab of the Details panel with page size, position on the sheet, print settings, fonts and objects"></a>
+      <a href="assets/screenshots/pages-n-up.webp"><img src="assets/screenshots/pages-n-up.webp" alt="A wall calendar printed 2-up: the cover and January on one landscape sheet, and the Page tab of the Details panel with page size, position on the sheet, print settings, fonts and objects"></a>
       <br><b>N-up and page details.</b> Two A5 calendar pages on one A4 sheet, placed by the form definition. The Page tab lists size, print settings, fonts, overlays and objects of the current page.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/text-search.webp"><img src="docs/screenshots/text-search.webp" alt="The search field with the words green power, the counter 1 of 59, and the matches highlighted on the first page of the bill"></a>
+      <a href="assets/screenshots/text-search.webp"><img src="assets/screenshots/text-search.webp" alt="The search field with the words green power, the counter 1 of 59, and the matches highlighted on the first page of the bill"></a>
       <br><b>Text search.</b> Every match in the document is counted and highlighted on the page, and the arrows step from hit to hit.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/grid-and-color-picker.webp"><img src="docs/screenshots/grid-and-color-picker.webp" alt="A bar chart under a millimetre grid with rulers in centimetres; the color picker points at a bar and shows RGB 10 121 87 and the hex value"></a>
+      <a href="assets/screenshots/grid-and-color-picker.webp"><img src="assets/screenshots/grid-and-color-picker.webp" alt="A bar chart under a millimetre grid with rulers in centimetres; the color picker points at a bar and shows RGB 10 121 87 and the hex value"></a>
       <br><b>Millimetre grid and color picker.</b> Graph paper over the page to read distances and sizes, and the color of any element as the file gives it.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/barcodes.webp"><img src="docs/screenshots/barcodes.webp" alt="A sampler page with fifteen bar codes, among them QR Code, Data Matrix, Aztec, PDF417, MaxiCode, Code 128, GS1-128, EAN-13 and RM4SCC"></a>
+      <a href="assets/screenshots/barcodes.webp"><img src="assets/screenshots/barcodes.webp" alt="A sampler page with fifteen bar codes, among them QR Code, Data Matrix, Aztec, PDF417, MaxiCode, Code 128, GS1-128, EAN-13 and RM4SCC"></a>
       <br><b>Bar codes.</b> neoAFP draws them from the data in the file, from QR Code and Data Matrix to EAN, Code 128 and postal codes.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/dark-theme.webp"><img src="docs/screenshots/dark-theme.webp" alt="neoAFP in the dark theme with the open menu: the switch for editing, eight languages, and the themes System, Light and Dark"></a>
+      <a href="assets/screenshots/dark-theme.webp"><img src="assets/screenshots/dark-theme.webp" alt="neoAFP in the dark theme with the open menu: the switch for editing, eight languages, and the themes System, Light and Dark"></a>
       <br><b>Dark theme and eight languages.</b> The menu changes both, and it is where editing is turned on.
     </td>
   </tr>
@@ -157,31 +157,31 @@ invented sample data.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/inspect-element.webp"><img src="docs/screenshots/inspect-element.webp" alt="The green summary box of the bill is outlined on the page; a small window names it as Graphics and gives the pointer position in millimetres and page units"></a>
+      <a href="assets/screenshots/inspect-element.webp"><img src="assets/screenshots/inspect-element.webp" alt="The green summary box of the bill is outlined on the page; a small window names it as Graphics and gives the pointer position in millimetres and page units"></a>
       <br><b>Inspect page elements.</b> Point at anything on the page to see what it is and where it lies. A click opens the field that drew it.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/structure.webp"><img src="docs/screenshots/structure.webp" alt="The Structure view: the tree of a document down to the selected Graphics Data field, next to it the identifier, offset, length and location of the field and its bytes in hexadecimal"></a>
+      <a href="assets/screenshots/structure.webp"><img src="assets/screenshots/structure.webp" alt="The Structure view: the tree of a document down to the selected Graphics Data field, next to it the identifier, offset, length and location of the field and its bytes in hexadecimal"></a>
       <br><b>Structure view.</b> Every structured field as a tree, with its decoded parameters, its place in the file and the raw bytes in hex.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/metadata-and-tagging.webp"><img src="docs/screenshots/metadata-and-tagging.webp" alt="The Details panel with the XMP properties of the document and its structure from AFP Tagging; the table with the bill amount is marked on the page"></a>
+      <a href="assets/screenshots/metadata-and-tagging.webp"><img src="assets/screenshots/metadata-and-tagging.webp" alt="The Details panel with the XMP properties of the document and its structure from AFP Tagging; the table with the bill amount is marked on the page"></a>
       <br><b>Metadata and AFP Tagging.</b> XMP properties and the document structure with alternate texts. “Show” marks the tagged element on the page.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/missing-resources.webp"><img src="docs/screenshots/missing-resources.webp" alt="The back of a sheet with a hatched placeholder for the missing overlay O1NEONXT, and the Log Viewer with two warnings about missing resources"></a>
+      <a href="assets/screenshots/missing-resources.webp"><img src="assets/screenshots/missing-resources.webp" alt="The back of a sheet with a hatched placeholder for the missing overlay O1NEONXT, and the Log Viewer with two warnings about missing resources"></a>
       <br><b>Missing resources.</b> Placeholders on the page and messages in the Log Viewer name what is missing. Add the files later and the pages are redrawn.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/tle-browser.webp"><img src="docs/screenshots/tle-browser.webp" alt="The TLE view: a table with twelve page groups and columns such as customer, account, name, city, tariff, meter and amount"></a>
+      <a href="assets/screenshots/tle-browser.webp"><img src="assets/screenshots/tle-browser.webp" alt="The TLE view: a table with twelve page groups and columns such as customer, account, name, city, tariff, meter and amount"></a>
       <br><b>TLE browser.</b> The index values as a table, one row per page group. Sort, filter, hide columns, and export as JSON or CSV.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/nop-browser.webp"><img src="docs/screenshots/nop-browser.webp" alt="The NOP view: a list of 24 comments with their offset, encoding and text"></a>
+      <a href="assets/screenshots/nop-browser.webp"><img src="assets/screenshots/nop-browser.webp" alt="The NOP view: a list of 24 comments with their offset, encoding and text"></a>
       <br><b>NOP browser.</b> All comments of the file with offset, encoding and text, searchable and ready to export.
     </td>
   </tr>
@@ -192,31 +192,31 @@ invented sample data.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/edit-find-and-replace.webp"><img src="docs/screenshots/edit-find-and-replace.webp" alt="The Find and replace dialog for the TLE Tariff: Green Power becomes Wind &amp; Solar, and the preview lists eight values before and after"></a>
+      <a href="assets/screenshots/edit-find-and-replace.webp"><img src="assets/screenshots/edit-find-and-replace.webp" alt="The Find and replace dialog for the TLE Tariff: Green Power becomes Wind &amp; Solar, and the preview lists eight values before and after"></a>
       <br><b>Find and replace in index values.</b> Changes TLEs of many page groups at once, with a preview of every value before and after.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/edit-tle.webp"><img src="docs/screenshots/edit-tle.webp" alt="The TLE table after the replacement: eight changed tariffs are marked in yellow, and the edit bar offers Undo, Discard changes and Save copy"></a>
+      <a href="assets/screenshots/edit-tle.webp"><img src="assets/screenshots/edit-tle.webp" alt="The TLE table after the replacement: eight changed tariffs are marked in yellow, and the edit bar offers Undo, Discard changes and Save copy"></a>
       <br><b>Changes stay visible.</b> Changed values are marked until you save, and every step can be undone. The original file is never changed.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/edit-documents-and-pages.webp"><img src="docs/screenshots/edit-documents-and-pages.webp" alt="The editor for documents and pages: three of twelve documents are marked as removed, two pages are ticked, and page 4 is shown as a preview"></a>
+      <a href="assets/screenshots/edit-documents-and-pages.webp"><img src="assets/screenshots/edit-documents-and-pages.webp" alt="The editor for documents and pages: three of twelve documents are marked as removed, two pages are ticked, and page 4 is shown as a preview"></a>
       <br><b>Remove documents and pages.</b> Tick single entries or enter ranges, and check them in the preview first.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/edit-page-content.webp"><img src="docs/screenshots/edit-page-content.webp" alt="The editor for page content: the page with outlined elements next to the list of its objects; the bar code is deleted, a paragraph is deactivated, and the headline is ticked"></a>
+      <a href="assets/screenshots/edit-page-content.webp"><img src="assets/screenshots/edit-page-content.webp" alt="The editor for page content: the page with outlined elements next to the list of its objects; the bar code is deleted, a paragraph is deactivated, and the headline is ticked"></a>
       <br><b>Edit page content.</b> Delete elements of a page, or deactivate them, which turns their fields into NOPs of the same length.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/edit-text.webp"><img src="docs/screenshots/edit-text.webp" alt="The headline of the bill in an input field on the page, changed to Your green electricity bill for 2026"></a>
+      <a href="assets/screenshots/edit-text.webp"><img src="assets/screenshots/edit-text.webp" alt="The headline of the bill in an input field on the page, changed to Your green electricity bill for 2026"></a>
       <br><b>Correct text on the page.</b> Double-click a text and type. The new text keeps its position, font and color.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/edit-save-copy.webp"><img src="docs/screenshots/edit-save-copy.webp" alt="The dialog Save an edited copy with the new file name and a ticked option to leave out the page segment S1NEOLND"></a>
+      <a href="assets/screenshots/edit-save-copy.webp"><img src="assets/screenshots/edit-save-copy.webp" alt="The dialog Save an edited copy with the new file name and a ticked option to leave out the page segment S1NEOLND"></a>
       <br><b>Save a copy.</b> Edits always go into a new file. Resources that only removed pages used can be left out.
     </td>
   </tr>
@@ -227,21 +227,21 @@ invented sample data.
 <table>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/resource-explorer.webp"><img src="docs/screenshots/resource-explorer.webp" alt="The Resource Explorer: a grid of previews with fonts, form definitions, overlays, embedded PDF forms and an image"></a>
+      <a href="assets/screenshots/resource-explorer.webp"><img src="assets/screenshots/resource-explorer.webp" alt="The Resource Explorer: a grid of previews with fonts, form definitions, overlays, embedded PDF forms and an image"></a>
       <br><b>Resource Explorer.</b> Fonts, form definitions, overlays, page segments and images of all open files as previews.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/resource-list.webp"><img src="docs/screenshots/resource-list.webp" alt="The resources as a list with type, dimensions, file size, encoding and source; the open Type filter offers coded fonts, code pages, overlays and more"></a>
+      <a href="assets/screenshots/resource-list.webp"><img src="assets/screenshots/resource-list.webp" alt="The resources as a list with type, dimensions, file size, encoding and source; the open Type filter offers coded fonts, code pages, overlays and more"></a>
       <br><b>List and filters.</b> The same resources as a sortable list. Filter them by type, content, size, resolution, font or encoding.
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/font-preview.webp"><img src="docs/screenshots/font-preview.webp" alt="The preview of the font Noto Sans Bold with a large sample, the first of its 399 characters, and its properties"></a>
+      <a href="assets/screenshots/font-preview.webp"><img src="assets/screenshots/font-preview.webp" alt="The preview of the font Noto Sans Bold with a large sample, the first of its 399 characters, and its properties"></a>
       <br><b>Fonts.</b> A sample and every character of a font. Each resource can be saved with its original bytes or as an image.
     </td>
     <td width="50%" valign="top">
-      <a href="docs/screenshots/form-definition.webp"><img src="docs/screenshots/form-definition.webp" alt="The form definition F1NEODPX with its two medium maps M1FIRST and M2NEXT: diagrams of front and back, and the print settings of each"></a>
+      <a href="assets/screenshots/form-definition.webp"><img src="assets/screenshots/form-definition.webp" alt="The form definition F1NEODPX with its two medium maps M1FIRST and M2NEXT: diagrams of front and back, and the print settings of each"></a>
       <br><b>Form definitions.</b> Each medium map as a diagram of the sheet, with its trays, copies and page positions.
     </td>
   </tr>
