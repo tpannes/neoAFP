@@ -16,7 +16,7 @@ const VENDOR = new URL('../../../vendor/pdfjs/', import.meta.url);
 let pdfjs = null;
 /** objectRef → Promise of a PDF document. */
 const documents = new Map();
-/** "objectRef|page|width|transparent" → rendered canvas. */
+/** "objectRef|page|box|width|transparent" → rendered canvas. */
 const pages = new DrawableCache();
 
 /**
@@ -63,25 +63,26 @@ function openDocument(client, objectRef) {
 }
 
 /**
- * Renders a PDF page into a canvas of about the given pixel width.
+ * Renders what is shown of a PDF page into a canvas of about the given pixel width.
  * @param {import('../worker-client.js').WorkerClient} client Worker client.
- * @param {string} objectRef Object container reference.
- * @param {number} pageNumber Page (1-based).
+ * @param {object} item Item of type 'pdf': reference of the object, page (1-based), box of the page that is
+ *   shown (pdf.js takes the crop box), transparent background (also image masks: JBIG2, T311).
  * @param {number} pixelWidth Target width in device pixels.
- * @param {boolean} [transparent] Leave the page background transparent (image masks: JBIG2, T311).
  * @returns {Promise<HTMLCanvasElement>} Rendered page.
  */
-function renderPage(client, objectRef, pageNumber, pixelWidth, transparent = false) {
+function renderPage(client, { objectRef, pageNumber = 1, box = null, transparent = false }, pixelWidth) {
   const bucket = Math.max(64, Math.ceil(pixelWidth / 128) * 128); // reuse renders of similar size
-  const key = `${objectRef}|${pageNumber}|${bucket}|${transparent}`;
+  const key = `${objectRef}|${pageNumber}|${box}|${bucket}|${transparent}`;
   return pages.get(key, async () => {
     const doc = await openDocument(client, objectRef);
     const page = await doc.getPage(Math.min(Math.max(1, pageNumber), doc.numPages));
     const base = page.getViewport({ scale: 1 });
-    const viewport = page.getViewport({ scale: bucket / base.width });
+    const [x0, y0, x1, y1] = box ? base.convertToViewportRectangle(box) : [0, 0, base.width, base.height];
+    const scale = bucket / Math.abs(x1 - x0);
+    const viewport = page.getViewport({ scale, offsetX: -Math.min(x0, x1) * scale, offsetY: -Math.min(y0, y1) * scale });
     const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width);
-    canvas.height = Math.ceil(viewport.height);
+    canvas.width = bucket;
+    canvas.height = Math.max(1, Math.round(Math.abs(y1 - y0) * scale));
     await page.render({ canvas, canvasContext: canvas.getContext('2d'), viewport, ...(transparent ? { background: 'rgba(0,0,0,0)' } : {}) }).promise;
     return canvas;
   });
@@ -92,7 +93,7 @@ registerItemRenderer('pdf', async (ctx, item, renderer) => {
   const scale = ctx.getTransform().a; // device pixels per page unit
   let canvas;
   try {
-    canvas = await renderPage(renderer.client, item.objectRef, item.pageNumber ?? 1, width * scale, item.transparent);
+    canvas = await renderPage(renderer.client, item, width * scale);
   } catch {
     ctx.save();
     ctx.strokeStyle = '#b91c1c';
